@@ -20,7 +20,7 @@ Trama is a small, private markdown and image workspace with an MCP server. It ru
 
 - Use as few packages as possible. Prefer Web Platform APIs (Fetch, WebCrypto, Streams, URL) and small in-house code.
 - Allowed today:
-  - Runtime: `@modelcontextprotocol/sdk`, `zod`.
+  - Runtime: `@modelcontextprotocol/sdk`, `zod`, `marked` (browser only, vendored into `public/vendor/` with `bun run vendor`).
   - Dev: `wrangler`, `typescript`.
 - Any new dependency must be justified with a new entry in `docs/decisions.md`.
 - Use **Bun** for package management and scripts (`bun install`, `bun add`, `bun test`, `bunx`). Never use npm, yarn, or pnpm.
@@ -58,6 +58,7 @@ docs/         Documentation
 | `bun install` | Install dependencies. |
 | `bun run dev` | Run the Worker locally with `wrangler dev`. `/api/*` returns `401` locally because there is no Access JWT, unless `DEV_ACCESS_EMAIL` is set in `.dev.vars` (see [security.md](docs/security.md#local-development-bypass)). |
 | `bun run typecheck` | Type-check with `tsc --noEmit`. |
+| `bun run vendor` | Copy `marked` into `public/vendor/` after installing or upgrading it. |
 | `bun run types` | Regenerate `worker-configuration.d.ts` after changing `wrangler.jsonc`. |
 | `bun run db:migrate:local` | Apply D1 migrations to the local database. |
 | `bun run db:migrate:remote` | Apply D1 migrations to the remote database. |

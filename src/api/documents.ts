@@ -5,12 +5,14 @@ import {
   MAX_PATH_LENGTH,
   createDocument,
   deleteDocument,
+  documentExists,
   getDocument,
   listDocuments,
   parseLimit,
   searchDocuments,
   updateDocument,
   validateContent,
+  validateExpectedUpdatedAt,
   validatePath,
 } from "../storage/documents";
 
@@ -82,8 +84,12 @@ async function handleDocument(request: Request, env: Env, url: URL, actor: strin
   if (request.method === "PUT") {
     const body = asObject(await readJsonBody(request, MAX_BODY_BYTES));
     const content = validateContent(body.content);
-    const updated = await updateDocument(env.DB, path, content, actor);
+    const expectedUpdatedAt = validateExpectedUpdatedAt(body.expected_updated_at);
+    const updated = await updateDocument(env.DB, path, content, actor, expectedUpdatedAt);
     if (!updated) {
+      if (expectedUpdatedAt !== undefined && (await documentExists(env.DB, path))) {
+        throw new HttpError(409, "conflict", "The document has changed since it was loaded");
+      }
       throw notFound();
     }
     return json(updated);

@@ -67,7 +67,8 @@ flowchart LR
 ## Rendering
 
 - Markdown is stored and transferred raw. The API and MCP never return HTML.
-- The browser renders markdown with a small in-house renderer (a CommonMark subset). Raw HTML is never rendered, and link and image URLs are sanitized. See [security.md](security.md).
+- The browser parses markdown with `marked` (lexer only) and builds the DOM from its tokens. Raw HTML is never rendered, and link and image URLs are sanitized. See [security.md](security.md) and [D-016](decisions.md#d-016-marked-as-the-markdown-parser).
+- The rendered document is edited in place and serialized back to markdown. See [D-017](decisions.md#d-017-wysiwyg-editing-with-canonical-markdown).
 
 ## Runtime vs tooling
 

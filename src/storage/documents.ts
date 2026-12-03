@@ -172,20 +172,39 @@ export async function createDocument(
     .first<DocumentMeta>();
 }
 
+export function validateExpectedUpdatedAt(value: unknown): number | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+    throw badRequest("invalid_expected_updated_at", "expected_updated_at must be a non-negative integer");
+  }
+  return value;
+}
+
+/**
+ * Updates a document. With `expectedUpdatedAt`, the update only applies if the
+ * document has not changed since then (optimistic concurrency).
+ */
 export async function updateDocument(
   db: D1Database,
   path: string,
   content: string,
   actor: string,
+  expectedUpdatedAt?: number,
 ): Promise<DocumentMeta | null> {
   return db
     .prepare(
-      `UPDATE documents SET title = ?2, content = ?3, updated_at = ?4, updated_by = ?5
-       WHERE path = ?1
+      `UPDATE documents SET title = ?2, content = ?3, updated_at = max(?4, updated_at + 1), updated_by = ?5
+       WHERE path = ?1 AND (?6 IS NULL OR updated_at = ?6)
        RETURNING ${META_COLUMNS}`,
     )
-    .bind(path, deriveTitle(path, content), content, Date.now(), actor)
+    .bind(path, deriveTitle(path, content), content, Date.now(), actor, expectedUpdatedAt ?? null)
     .first<DocumentMeta>();
+}
+
+export async function documentExists(db: D1Database, path: string): Promise<boolean> {
+  return (await db.prepare("SELECT 1 FROM documents WHERE path = ?1").bind(path).first()) !== null;
 }
 
 export async function deleteDocument(db: D1Database, path: string): Promise<boolean> {

@@ -1,0 +1,81 @@
+// The floating formatting toolbar. Buttons never take focus from the editor
+// on click, so the selection stays where it was.
+
+const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
+
+function shortcutLabel(keys) {
+  return MAC ? "⌘" + keys.replace("Shift+", "⇧") : "Ctrl+" + keys;
+}
+
+export function createToolbar(toolbar, editor) {
+  const select = toolbar.querySelector("select[data-action]");
+  const buttons = [...toolbar.querySelectorAll("button[data-action]")];
+
+  for (const button of buttons) {
+    const label = button.getAttribute("aria-label");
+    const keys = button.dataset.shortcut;
+    button.title = keys ? `${label} (${shortcutLabel(keys)})` : label;
+    if (keys) {
+      button.setAttribute("aria-keyshortcuts", (MAC ? "Meta+" : "Control+") + keys);
+    }
+  }
+
+  // Keep the editor's focus and selection when clicking a button.
+  toolbar.addEventListener("mousedown", (event) => {
+    if (event.target.closest("button")) {
+      event.preventDefault();
+    }
+  });
+
+  toolbar.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-action]");
+    if (button && !button.disabled) {
+      editor.run(button.dataset.action);
+    }
+  });
+
+  select.addEventListener("change", () => editor.run("block", select.value));
+
+  // Arrow keys move between controls, as in other toolbars.
+  toolbar.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    if (event.target === select) return;
+    const controls = [select, ...buttons].filter((control) => !control.disabled);
+    const index = controls.indexOf(document.activeElement);
+    if (index === -1) return;
+    event.preventDefault();
+    const next = controls[(index + (event.key === "ArrowRight" ? 1 : controls.length - 1)) % controls.length];
+    next.focus();
+  });
+
+  function press(action, pressed, disabled = false) {
+    const button = toolbar.querySelector(`button[data-action="${action}"]`);
+    if (button.hasAttribute("aria-pressed")) {
+      button.setAttribute("aria-pressed", String(pressed));
+    }
+    button.disabled = disabled;
+  }
+
+  /** Shows what is applied at the selection. */
+  function update() {
+    const state = editor.state();
+    toolbar.hidden = state === null;
+    if (state === null) return;
+    const inCode = state.codeBlock;
+    press("bold", state.bold, inCode);
+    press("italic", state.italic, inCode);
+    press("code", state.code, inCode);
+    press("link", state.link, inCode);
+    press("ul", state.list === "ul", inCode);
+    press("ol", state.list === "ol", inCode);
+    press("quote", state.quote);
+    press("codeblock", inCode, state.inItem);
+    press("rule", false);
+    press("undo", false, !state.canUndo);
+    press("redo", false, !state.canRedo);
+    select.value = state.block;
+    select.disabled = inCode || state.inItem;
+  }
+
+  return { update };
+}

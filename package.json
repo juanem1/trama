@@ -10,10 +10,14 @@
     "types": "wrangler types --strict-vars=false",
     "typecheck": "tsc --noEmit",
     "db:migrate:local": "wrangler d1 migrations apply trama --local",
-    "db:migrate:remote": "wrangler d1 migrations apply trama --remote"
+    "db:migrate:remote": "wrangler d1 migrations apply trama --remote",
+    "vendor": "mkdir -p public/vendor && sed '/sourceMappingURL/d' node_modules/marked/lib/marked.esm.js > public/vendor/marked.esm.js"
   },
   "devDependencies": {
     "typescript": "^7.0.2",
     "wrangler": "^4.170.0"
+  },
+  "dependencies": {
+    "marked": "^18.4.0"
   }
 }

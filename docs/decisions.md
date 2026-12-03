@@ -89,11 +89,29 @@ Format: **Context → Decision → Alternatives considered.**
 - **Decision:** When the `DEV_ACCESS_EMAIL` var is set (only in `.dev.vars`), `/api/*` and `/img/*` requests to `localhost` or `127.0.0.1` skip the JWT check and use that email as the actor. If the var is set and the request is for any other host, the Worker fails closed with `500`. It never applies to `/mcp`.
 - **Alternatives:** Minting fake Access JWTs locally (more code), or only testing against the deployed app (slow feedback).
 
+## D-016: marked as the markdown parser
+
+- **Context:** The in-house renderer from [D-006](#d-006-in-house-markdown-renderer) is a lot of code to maintain for a parser that other projects already do well.
+- **Decision:** Supersedes D-006 and adds `marked` to the dependencies allowed by [D-003](#d-003-minimal-dependencies). It is MIT, has no dependencies, and is fast. The browser uses only its lexer (`gfm: false`) and builds the DOM from the tokens, so HTML is never parsed or injected: raw HTML shows as text, and link and image URLs are filtered. Because there is no build step ([D-014](#d-014-plain-js-modules-for-the-frontend-no-build-step)), `bun run vendor` copies `marked.esm.js` into `public/vendor/`, and the copy is committed.
+- **Alternatives:** Keeping the in-house renderer; `markdown-it` (larger); `marked.parse` with an escaping renderer and `innerHTML` (relies on escaping instead of never parsing HTML).
+
+## D-017: WYSIWYG editing with canonical markdown
+
+- **Context:** Documents should be edited in place, like Google Docs, not in a separate source view.
+- **Decision:** The rendered document is `contenteditable`. `public/serialize.js` turns the DOM back into markdown in one canonical style (ATX headings, `-` bullets, `**strong**`, `_em_`, fenced code), so the first save after an edit can rewrite the syntax but not the content. Opening a document never writes it. Changes are saved automatically about a second after typing stops.
+- **Alternatives:** A raw markdown textarea; a hybrid view that shows the source of the block being edited.
+
+## D-018: Optimistic concurrency for document updates
+
+- **Context:** A collaborator or an agent can change a document while it is open in the editor.
+- **Decision:** `PUT /api/documents/<path>` accepts an optional `expected_updated_at`. If the document has changed since then, it responds `409 conflict`, and the editor stops saving and offers to reload or overwrite. `updated_at` always increases on every update, so it works as a version.
+- **Alternatives:** Last write wins; real-time collaborative editing (much more infrastructure).
+
 ---
 
 ## Open questions
 
-- Concurrent edits: should `update_document` support optimistic concurrency (for example, an `expected_updated_at` parameter)?
+- Concurrent edits from MCP: should `update_document` accept `expected_updated_at` like the HTTP API ([D-018](#d-018-optimistic-concurrency-for-document-updates))?
 - Renaming or moving documents: should there be a dedicated `move_document` tool and API?
 - Image deletion: should it be added to v1, and how should images still referenced by documents be handled?
 - Backups: how to export D1 (which has FTS5 virtual tables) and R2 on a schedule.

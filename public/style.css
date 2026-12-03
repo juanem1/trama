@@ -233,7 +233,82 @@ button {
   white-space: nowrap;
 }
 
+.bar-status {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding-right: 8px;
+  color: var(--faint);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.bar-status:has(#status-text:empty) {
+  display: none;
+}
+
+.text-button {
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.text-button:hover {
+  background: var(--hover);
+}
+
+.text-button:active {
+  background: var(--press);
+}
+
 /* ------------------------------------------------------------------ page */
+
+.conflict {
+  position: sticky;
+  top: calc(var(--bar) + 8px);
+  z-index: 5;
+  width: min(100% - 48px, var(--measure));
+  margin: 16px auto 0;
+  padding: 14px 16px 10px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--paper-2);
+  box-shadow: var(--shadow);
+  color: var(--ink-2);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.conflict[hidden] {
+  display: none;
+}
+
+.conflict p {
+  margin: 0 0 8px;
+}
+
+.conflict-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.text-button.strong {
+  background: var(--accent);
+  color: var(--paper);
+}
+
+.text-button.strong:hover {
+  background: #355b50;
+}
 
 .doc {
   width: min(100% - 48px, var(--measure));
@@ -249,6 +324,15 @@ button {
 
 .doc > :first-child {
   margin-top: 0;
+}
+
+.doc[contenteditable="true"] {
+  outline: none;
+  caret-color: var(--accent);
+}
+
+.doc[contenteditable="true"] a {
+  cursor: text;
 }
 
 .doc :is(h1, h2, h3, h4, h5, h6) {
@@ -296,7 +380,7 @@ button {
   text-underline-offset: 0.18em;
 }
 
-.doc strong {
+.doc :is(strong, b) {
   color: var(--ink);
   font-weight: 600;
 }
@@ -372,6 +456,131 @@ button {
   border-radius: var(--radius);
 }
 
+/* Formatting toolbar, floating at the bottom of the page. */
+.toolbar {
+  position: fixed;
+  bottom: max(16px, calc(env(safe-area-inset-bottom) + 8px));
+  left: 50%;
+  z-index: 15;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  max-width: calc(100vw - 24px);
+  padding: 4px;
+  overflow-x: auto;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  background: var(--paper);
+  box-shadow: var(--shadow);
+  font-family: var(--ui);
+  scrollbar-width: none;
+  transform: translateX(-50%);
+}
+
+.toolbar[hidden] {
+  display: none;
+}
+
+.tool {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.tool:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.tool:active:not(:disabled),
+.tool[aria-pressed="true"] {
+  background: var(--press);
+  color: var(--ink);
+}
+
+.tool[aria-pressed="true"] {
+  color: var(--accent);
+}
+
+.tool:disabled {
+  color: var(--faint);
+  opacity: 0.4;
+  cursor: default;
+}
+
+.tool-select {
+  flex: none;
+  height: 34px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--ink-2);
+  font: 500 13px var(--ui);
+  cursor: pointer;
+}
+
+.tool-select:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.tool-select:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.tool-separator {
+  flex: none;
+  width: 1px;
+  height: 20px;
+  margin: 0 4px;
+  background: var(--rule);
+}
+
+/* Cmd/Ctrl+K in the editor. */
+.link-popover {
+  position: absolute;
+  z-index: 40;
+  width: 320px;
+  padding: 8px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--paper);
+  box-shadow: var(--shadow);
+}
+
+.link-popover input {
+  width: 100%;
+  height: var(--control);
+  padding: 0 10px;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--ink);
+  font: 14px var(--ui);
+}
+
+.link-popover input:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.link-popover-hint {
+  margin: 6px 2px 0;
+  color: var(--faint);
+  font-size: 12px;
+}
+
 /* Shown on the empty page and on errors. */
 .notice {
   margin: 18vh 0 0;
@@ -395,6 +604,11 @@ button {
 @media (min-width: 960px) {
   .app[data-drawer="open"] .main {
     margin-left: var(--drawer);
+  }
+
+  .app[data-drawer="open"] .toolbar {
+    left: calc(50% + var(--drawer) / 2);
+    max-width: calc(100vw - var(--drawer) - 24px);
   }
 }
 

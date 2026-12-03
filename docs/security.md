@@ -11,7 +11,7 @@ Trama is a private workspace for one owner and one or two collaborators. Unauthe
 | Anonymous access to the UI, API, or images | Cloudflare Access in front of the whole hostname, with an email allowlist. |
 | Bypassing Access (for example, hitting the `*.workers.dev` URL directly) | `workers_dev` is disabled. The Worker independently validates the Access JWT on `/api/*` and `/img/*`. |
 | Stolen or leaked MCP token | Tokens are shown only once and stored only as a hash. They are revocable, and their last use is tracked. |
-| Stored XSS through markdown | The in-house renderer never emits raw HTML, sanitizes URLs, and runs under a strict CSP. |
+| Stored XSS through markdown | The renderer builds DOM nodes from `marked` tokens, never parses or emits raw HTML, sanitizes URLs, and runs under a strict CSP. |
 | Malicious image uploads (SVG with script, polyglots) | Raster types only (no SVG). Uploads are validated by magic bytes, and images are served with `nosniff`. |
 | CSRF on the JSON API | Writes require a JSON content type, and the Worker checks the `Origin` header. |
 | Public R2 objects | The bucket is private, and every image is served through the Worker after authentication. |
@@ -48,7 +48,8 @@ Trama is a private workspace for one owner and one or two collaborators. Unauthe
 
 - Raw HTML in markdown is rendered as escaped text, never as HTML.
 - Link URLs allow only `http:`, `https:`, `mailto:`, and relative URLs. Image URLs allow only relative URLs (`/img/...`), because the CSP blocks external images.
-- All text output is escaped. The renderer builds strings with escaping, or DOM nodes with `textContent`, and never uses `innerHTML` on unescaped input.
+- All text output is escaped. The renderer builds DOM nodes from `marked` tokens with `textContent`, and never uses `innerHTML`.
+- Pasted HTML in the editor is parsed in an inert document (`DOMParser`) and rebuilt from scratch with only the supported elements; links and images go through the same URL filters.
 
 ### Image uploads
 

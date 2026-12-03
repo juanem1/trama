@@ -1,8 +1,12 @@
+import { createEditor } from "./editor.js";
 import { renderMarkdown } from "./markdown.js";
+import { serializeMarkdown } from "./serialize.js";
+import { createToolbar } from "./toolbar.js";
 
 const DOC_PREFIX = "/d/";
 const WIDE = window.matchMedia("(min-width: 960px)");
 const MAX_LIST_PAGES = 50;
+const SAVE_DELAY = 1000;
 
 const app = document.getElementById("app");
 const drawerToggle = document.getElementById("drawer-toggle");
@@ -10,8 +14,18 @@ const scrim = document.getElementById("scrim");
 const docList = document.getElementById("doc-list");
 const article = document.getElementById("doc");
 const details = document.getElementById("details");
+const statusText = document.getElementById("status-text");
+const statusRetry = document.getElementById("status-retry");
+const conflict = document.getElementById("conflict");
+const conflictReload = document.getElementById("conflict-reload");
+const conflictOverwrite = document.getElementById("conflict-overwrite");
 
 let navigation = 0;
+/** The open document: its path, the version it was loaded or saved at, and the markdown last saved. */
+let current = null;
+let saveTimer = null;
+let saveQueue = Promise.resolve();
+let saving = 0;
 
 class ApiError extends Error {
   constructor(status) {
@@ -41,8 +55,17 @@ function currentPath() {
   }
 }
 
-async function api(url) {
-  const response = await fetch(url, { headers: { Accept: "application/json" }, credentials: "same-origin" });
+async function api(url, { method = "GET", body } = {}) {
+  const headers = { Accept: "application/json" };
+  if (body !== undefined) {
+    headers["Content-Type"] = "application/json";
+  }
+  const response = await fetch(url, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+    credentials: "same-origin",
+  });
   if (!response.ok) {
     throw new ApiError(response.status);
   }
@@ -149,43 +172,188 @@ function markCurrent(path) {
   }
 }
 
+// ---------------------------------------------------------------- saving
+
+const STATUS = {
+  idle: "",
+  saving: "Saving…",
+  saved: "Saved",
+  error: "Couldn't save",
+  conflict: "Not saved",
+  signedOut: "Not saved · signed out",
+};
+
+function setStatus(state) {
+  statusText.textContent = STATUS[state];
+  statusRetry.hidden = state !== "error";
+}
+
+function showConflict(visible) {
+  conflict.hidden = !visible;
+}
+
+function hasUnsavedChanges() {
+  return current !== null && (saveTimer !== null || saving > 0 || serializeMarkdown(article) !== current.saved);
+}
+
+function updateTitle(meta) {
+  document.title = `${meta.title} · Trama`;
+  details.textContent = `${folderOf(meta.path) || meta.path} · Updated ${formatDate(meta.updated_at)}`;
+  article.setAttribute("aria-label", meta.title);
+  for (const link of docList.querySelectorAll(".doc-link")) {
+    if (link.dataset.path === meta.path) {
+      link.textContent = meta.title;
+    }
+  }
+}
+
+async function persist(overwrite) {
+  const session = current;
+  if (!session || (session.conflict && !overwrite)) {
+    return;
+  }
+  const content = serializeMarkdown(article);
+  if (content === session.saved && !overwrite) {
+    setStatus(session.saved === session.loaded ? "idle" : "saved");
+    return;
+  }
+  setStatus("saving");
+  saving++;
+  try {
+    const body = overwrite ? { content } : { content, expected_updated_at: session.updatedAt };
+    const meta = await api(`/api/documents/${encodePath(session.path)}`, { method: "PUT", body });
+    session.saved = content;
+    session.updatedAt = meta.updated_at;
+    session.conflict = false;
+    if (session === current) {
+      showConflict(false);
+      updateTitle(meta);
+      setStatus(saveTimer === null ? "saved" : "saving");
+    }
+  } catch (error) {
+    if (session !== current) {
+      return;
+    }
+    if (error instanceof ApiError && error.status === 409) {
+      session.conflict = true;
+      showConflict(true);
+      setStatus("conflict");
+    } else if (error instanceof ApiError && error.status === 401) {
+      setStatus("signedOut");
+    } else {
+      console.error(error);
+      setStatus("error");
+    }
+  } finally {
+    saving--;
+  }
+}
+
+/** Saves now. Saves run one at a time, in order. */
+function save(overwrite = false) {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  saveQueue = saveQueue.then(() => persist(overwrite));
+  return saveQueue;
+}
+
+function scheduleSave() {
+  if (!current || current.conflict) {
+    return;
+  }
+  setStatus("saving");
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(save, SAVE_DELAY);
+}
+
+/** Saves pending edits before leaving the document. Resolves false if the user chooses to stay. */
+async function leaveCurrent() {
+  if (!current) {
+    return true;
+  }
+  if (saveTimer !== null || saving > 0 || serializeMarkdown(article) !== current.saved) {
+    await save();
+  }
+  return !hasUnsavedChanges() || window.confirm("Your latest changes have not been saved. Leave this document anyway?");
+}
+
+function openLink(link) {
+  if (link.origin === window.location.origin && (link.pathname === "/" || link.pathname.startsWith(DOC_PREFIX))) {
+    navigate(link.pathname);
+  } else {
+    window.open(link.href, "_blank", "noopener,noreferrer");
+  }
+}
+
+let toolbar = null;
+const editor = createEditor(article, {
+  onChange: scheduleSave,
+  onSave: () => save(),
+  onOpenLink: openLink,
+  onState: () => toolbar?.update(),
+});
+toolbar = createToolbar(document.getElementById("toolbar"), editor);
+
+statusRetry.addEventListener("click", () => save());
+conflictOverwrite.addEventListener("click", () => save(true));
+conflictReload.addEventListener("click", () => {
+  if (current) {
+    current.conflict = false;
+    loadDocument(current.path);
+  }
+});
+
+window.addEventListener("beforeunload", (event) => {
+  if (hasUnsavedChanges()) {
+    save();
+    event.preventDefault();
+    event.returnValue = "";
+  }
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden" && saveTimer !== null) {
+    save();
+  }
+});
+
 // ------------------------------------------------------------------ page
 
+function closeDocument() {
+  current = null;
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  editor.disable();
+  showConflict(false);
+  setStatus("idle");
+  article.removeAttribute("aria-label");
+}
+
 function showNotice(title, message) {
+  closeDocument();
+  article.setAttribute("aria-live", "polite");
   article.replaceChildren(el("div", { class: "notice" }, [el("strong", {}, [title]), message]));
 }
 
-async function route() {
-  const current = ++navigation;
-  const path = currentPath();
-  markCurrent(path);
-
-  if (path === "") {
-    document.title = "Trama";
-    details.textContent = "";
-    showNotice("Trama", "Choose a document to start reading.");
-    return;
-  }
-  if (path === null) {
-    document.title = "Not found · Trama";
-    details.textContent = "";
-    showNotice("Not found", "This page does not exist.");
-    return;
-  }
-
+async function loadDocument(path) {
+  const loading = ++navigation;
+  closeDocument();
   article.setAttribute("aria-busy", "true");
   details.textContent = path;
   try {
     const doc = await api(`/api/documents/${encodePath(path)}`);
-    if (current !== navigation) {
+    if (loading !== navigation) {
       return;
     }
-    document.title = `${doc.title} · Trama`;
-    details.textContent = `${folderOf(doc.path) || doc.path} · Updated ${formatDate(doc.updated_at)}`;
-    article.replaceChildren(renderMarkdown(doc.content));
+    article.removeAttribute("aria-live");
+    editor.load(renderMarkdown(doc.content));
+    // Compare against the editor's own serialization, so opening a document never rewrites it.
+    const loaded = serializeMarkdown(article);
+    current = { path: doc.path, updatedAt: doc.updated_at, saved: loaded, loaded, conflict: false };
+    updateTitle(doc);
     window.scrollTo(0, 0);
   } catch (error) {
-    if (current !== navigation) {
+    if (loading !== navigation) {
       return;
     }
     if (error instanceof ApiError && error.status === 404) {
@@ -198,19 +366,41 @@ async function route() {
       showNotice("Something went wrong", "The document could not be loaded.");
     }
   } finally {
-    if (current === navigation) {
+    if (loading === navigation) {
       article.removeAttribute("aria-busy");
     }
   }
 }
 
-function navigate(href) {
-  if (href !== window.location.pathname) {
-    window.history.pushState(null, "", href);
+function route() {
+  const path = currentPath();
+  markCurrent(path);
+
+  if (path === "") {
+    navigation++;
+    document.title = "Trama";
+    details.textContent = "";
+    showNotice("Trama", "Choose a document to start reading.");
+    return;
   }
+  if (path === null) {
+    navigation++;
+    document.title = "Not found · Trama";
+    details.textContent = "";
+    showNotice("Not found", "This page does not exist.");
+    return;
+  }
+  loadDocument(path);
+}
+
+async function navigate(href) {
   if (!WIDE.matches) {
     setDrawer(false);
   }
+  if (href === window.location.pathname || !(await leaveCurrent())) {
+    return;
+  }
+  window.history.pushState(null, "", href);
   route();
 }
 
@@ -219,7 +409,8 @@ document.addEventListener("click", (event) => {
     return;
   }
   const link = event.target.closest("a[href]");
-  if (!link || link.target || link.origin !== window.location.origin) {
+  // Links inside the editor are edited, not followed; the editor opens them on Cmd/Ctrl+click.
+  if (!link || link.target || link.isContentEditable || link.origin !== window.location.origin) {
     return;
   }
   if (link.pathname === "/" || link.pathname.startsWith(DOC_PREFIX)) {
@@ -228,7 +419,15 @@ document.addEventListener("click", (event) => {
   }
 });
 
-window.addEventListener("popstate", route);
+window.addEventListener("popstate", async () => {
+  if (current && currentPath() !== current.path && !(await leaveCurrent())) {
+    // Stay: put the open document's URL back.
+    window.history.pushState(null, "", docHref(current.path));
+    markCurrent(current.path);
+    return;
+  }
+  route();
+});
 
 // ------------------------------------------------------------------ boot
 
