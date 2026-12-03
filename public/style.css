@@ -271,6 +271,35 @@ button {
   text-overflow: ellipsis;
 }
 
+.drawer-foot {
+  flex: none;
+  padding: 8px 10px;
+  border-top: 1px solid var(--rule);
+}
+
+.sign-out {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.sign-out:hover {
+  background: var(--press);
+  color: var(--ink);
+}
+
 .drawer-note {
   margin: 12px 10px;
   color: var(--faint);

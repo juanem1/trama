@@ -17,6 +17,7 @@ const app = document.getElementById("app");
 const drawer = document.getElementById("drawer");
 const newDoc = document.getElementById("new-doc");
 const uploadButton = document.getElementById("upload");
+const signOut = document.getElementById("sign-out");
 const fileInput = document.getElementById("file-input");
 const dropRoot = document.getElementById("drop-root");
 const drawerToggle = document.getElementById("drawer-toggle");
@@ -435,6 +436,13 @@ const editor = createEditor(article, {
   onDropFiles: (files, range) => addImages(files, range),
 });
 toolbar = createToolbar(document.getElementById("toolbar"), editor);
+
+signOut.addEventListener("click", async () => {
+  if (await leaveCurrent()) {
+    // Cloudflare Access serves this path on the app's hostname and clears the session.
+    window.location.assign("/cdn-cgi/access/logout");
+  }
+});
 
 statusRetry.addEventListener("click", () => save());
 conflictOverwrite.addEventListener("click", () => save(true));
