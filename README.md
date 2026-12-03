@@ -1,0 +1,48 @@
+# Trama
+
+A tiny, self-hosted, open-source workspace for markdown notes and images, with access for AI agents over MCP. It runs entirely on Cloudflare and is private by default.
+
+> **Status:** pre-alpha. The documentation describes the intended design. Only the documents JSON API (`/api/documents`, `/api/search`) and a read-only UI (list and read documents) are implemented so far.
+
+## Features
+
+- **Markdown:** read, write, and search markdown documents organized in folder-like paths.
+- **Images:** upload, store, and view images, and reference them from your documents.
+- **MCP:** connect any AI agent through the Model Context Protocol to list, read, write, and search documents and images.
+- **Online:** deployed on Cloudflare's edge, so it is reachable from anywhere.
+- **Private:** Cloudflare Access protects the app with an email allowlist, and agents use revocable bearer tokens.
+
+## Stack
+
+| Layer | Choice |
+|---|---|
+| Compute | Cloudflare Workers (TypeScript) |
+| UI | Vanilla HTML/CSS/JS on Workers Static Assets |
+| Documents and metadata | Cloudflare D1 (SQLite + FTS5) |
+| Images | Cloudflare R2 (private bucket) |
+| Auth | Cloudflare Access (humans), bearer tokens (MCP) |
+| Tooling | Bun + Wrangler |
+
+Trama aims for as few dependencies as possible: Web Platform APIs and small in-house code before packages. See [decisions.md](docs/decisions.md#d-003-minimal-dependencies).
+
+## Documentation
+
+All documentation lives in [`docs/`](docs/):
+
+| Document | Description |
+|---|---|
+| [Architecture](docs/architecture.md) | Components, routes, request flows, runtime vs tooling, and repository layout. |
+| [Data model](docs/data-model.md) | D1 schema (documents, FTS5, images, tokens) and R2 layout. |
+| [Security](docs/security.md) | Threat model, Cloudflare Access, MCP tokens, content safety, and headers. |
+| [MCP server](docs/mcp.md) | Transport, authentication, and the tool catalog for agents. |
+| [Decision log](docs/decisions.md) | Why things are the way they are, plus open questions. |
+
+Contributors and coding agents should also read [AGENTS.md](AGENTS.md).
+
+## Quick start
+
+Coming soon. Setup, local development, and deployment guides will be added to `docs/` once the code exists.
+
+## License
+
+[MIT](LICENSE)

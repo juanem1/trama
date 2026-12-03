@@ -1,0 +1,30 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "trama",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "vars": {
+    // Cloudflare Access team domain, e.g. "myteam.cloudflareaccess.com".
+    "ACCESS_TEAM_DOMAIN": "",
+    // Application Audience (AUD) tag of the Access application.
+    "ACCESS_AUD": "",
+    // Local development only. Set it in .dev.vars to skip Access on localhost.
+    // Leave it empty here: any other host fails closed when it is set.
+    "DEV_ACCESS_EMAIL": ""
+  },
+  "assets": {
+    "directory": "public",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/img/*", "/mcp"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "trama",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ]
+}

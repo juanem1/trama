@@ -1,0 +1,64 @@
+# AGENTS.md
+
+Guidance for AI coding agents (and humans) working on Trama.
+
+Trama is a small, private markdown and image workspace with an MCP server. It runs on Cloudflare Workers, uses D1 for documents and metadata, R2 for images, and Cloudflare Access for authentication. Start with [README.md](README.md), which is the index for all documentation.
+
+## Ground rules
+
+- **Keep changes minimal and surgical.** Implement exactly what is asked. Do not add unrequested features, refactors, or docs.
+- **Respect the decisions.** Read [docs/decisions.md](docs/decisions.md) before proposing architectural changes. If a decision changes, add a new entry that supersedes the old one.
+
+## Documentation
+
+- All documentation is written in **English**.
+- All documentation lives in [`docs/`](docs/). The only Markdown files at the repository root are `README.md` and `AGENTS.md`.
+- `README.md` is the entry point and the docs index. When you add, rename, or remove a file in `docs/`, update the index in `README.md`.
+- Keep docs in sync with the code. If an implementation diverges from a doc, update the doc in the same change.
+
+## Dependencies
+
+- Use as few packages as possible. Prefer Web Platform APIs (Fetch, WebCrypto, Streams, URL) and small in-house code.
+- Allowed today:
+  - Runtime: `@modelcontextprotocol/sdk`, `zod`.
+  - Dev: `wrangler`, `typescript`.
+- Any new dependency must be justified with a new entry in `docs/decisions.md`.
+- Use **Bun** for package management and scripts (`bun install`, `bun add`, `bun test`, `bunx`). Never use npm, yarn, or pnpm.
+
+## Runtime
+
+- Production code runs on **Cloudflare Workers (`workerd`)**, not on Bun. Do not use `Bun.*` APIs or Node-only modules in `src/`.
+- Generate binding types with `wrangler types`. Do not add `@cloudflare/workers-types`.
+
+## Security invariants (non-negotiable)
+
+- Never remove or weaken Cloudflare Access JWT validation on `/api/*` and `/img/*`.
+- `/mcp` must require a valid, non-revoked bearer token. It must never accept Access cookies.
+- Never store tokens or secrets in plaintext. Store only hashes of tokens.
+- Never render raw HTML from markdown. Never use `innerHTML` with unescaped content.
+- Never accept SVG or other active content as an image. Validate image types by magic bytes.
+- The R2 bucket stays private. Images are served only through the Worker.
+- Never commit secrets, `.dev.vars`, or real tokens.
+
+See [docs/security.md](docs/security.md) for details.
+
+## Repository layout (tentative)
+
+```
+src/          Worker source (router, auth, api, mcp, storage)
+public/       Static assets (UI)
+migrations/   D1 SQL migrations
+docs/         Documentation
+```
+
+## Commands
+
+| Command | Purpose |
+|---|---|
+| `bun install` | Install dependencies. |
+| `bun run dev` | Run the Worker locally with `wrangler dev`. `/api/*` returns `401` locally because there is no Access JWT, unless `DEV_ACCESS_EMAIL` is set in `.dev.vars` (see [security.md](docs/security.md#local-development-bypass)). |
+| `bun run typecheck` | Type-check with `tsc --noEmit`. |
+| `bun run types` | Regenerate `worker-configuration.d.ts` after changing `wrangler.jsonc`. |
+| `bun run db:migrate:local` | Apply D1 migrations to the local database. |
+| `bun run db:migrate:remote` | Apply D1 migrations to the remote database. |
+| `bun run deploy` | Deploy the Worker. |

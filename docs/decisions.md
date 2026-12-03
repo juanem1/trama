@@ -1,0 +1,99 @@
+# Decision log
+
+Short, append-only records of architectural decisions. When a decision changes, add a new entry that supersedes the old one instead of rewriting history.
+
+Format: **Context → Decision → Alternatives considered.**
+
+---
+
+## D-001: Cloudflare as the only platform
+
+- **Context:** The app must be online, cheap to run, and simple to operate for a single owner.
+- **Decision:** Use Cloudflare Workers for compute, Workers Static Assets for the UI, D1 for data, R2 for images, and Access for authentication.
+- **Alternatives:** A VPS (more operations work) or other serverless providers (would need several vendors for storage and auth).
+
+## D-002: Bun for tooling, Workers for runtime
+
+- **Context:** The goal is "pure Bun" with as few packages as possible, but Cloudflare Workers run on `workerd`, not Bun.
+- **Decision:** Bun is the package manager, test runner, and script runner. Runtime code uses only Web Platform APIs. `wrangler` is the one unavoidable dev dependency.
+- **Alternatives:** Running on Bun elsewhere (gives up the Cloudflare stack) or npm/pnpm (no benefit).
+
+## D-003: Minimal dependencies
+
+- **Context:** Keep the project small, auditable, and easy to maintain.
+- **Decision:** The only runtime dependencies are `@modelcontextprotocol/sdk` and its peer `zod`. The only dev dependencies are `wrangler` and `typescript`. Worker types come from `wrangler types`. Any new dependency must be justified in this log.
+- **Alternatives:** Web frameworks (Hono and similar), JWT libraries, and markdown libraries. All were rejected because Web APIs and small in-house code are enough.
+
+## D-004: TypeScript
+
+- **Context:** The language choice must work with both Workers and Bun.
+- **Decision:** Use TypeScript everywhere.
+- **Alternatives:** JavaScript with JSDoc.
+
+## D-005: Vanilla frontend
+
+- **Decision:** Plain HTML, CSS, and JS, served by Workers Static Assets. No UI framework.
+- **Alternatives:** React, Svelte, and similar frameworks. Rejected because they add dependencies and build complexity.
+
+## D-006: In-house markdown renderer
+
+- **Decision:** A small renderer for a CommonMark subset that runs in the browser. Raw HTML is never rendered.
+- **Alternatives:** `marked` or `markdown-it` (adds a dependency, and HTML sanitization would still be needed).
+
+## D-007: Markdown content stored in D1 with FTS5
+
+- **Context:** Documents must be searchable from both the UI and MCP. If the content lived in R2, every search would require scanning objects or keeping a duplicate index.
+- **Decision:** Store the markdown content in D1, indexed with an FTS5 external-content table that triggers keep in sync. There is one source of truth and one write per change.
+- **Alternatives:** Markdown in R2 with an FTS index in D1 (two writes and a risk of desync), or markdown in R2 searched by scanning (does not scale).
+
+## D-008: Folder-like paths, no history in v1
+
+- **Decision:** Documents are identified by a unique path such as `notes/ideas/foo.md`. Folders are implicit. Revision history is not included in v1.
+- **Alternatives:** A flat list with tags, or flat titles only.
+
+## D-009: Images in a private R2 bucket, standalone
+
+- **Decision:** Image binaries live in a private R2 bucket, with their metadata in D1. Images are independent of documents and are referenced by `/img/<id>`. The Worker serves them after authentication. SVG is not allowed.
+- **Alternatives:** Images attached to a document (more coupling), or a public bucket (breaks privacy).
+
+## D-010: Cloudflare Access for humans
+
+- **Context:** Only the owner and one or two collaborators should have access.
+- **Decision:** Cloudflare Access with an email allowlist protects the whole hostname. The Worker also validates the Access JWT with WebCrypto as defense in depth.
+- **Alternatives:** Custom passkeys/WebAuthn, or GitHub OAuth. Both mean more code and more attack surface.
+
+## D-011: Bearer tokens for MCP
+
+- **Context:** MCP clients cannot complete an interactive Access login.
+- **Decision:** `/mcp` bypasses Access and requires app-issued bearer tokens. Tokens are stored as SHA-256 hashes in D1 and are revocable.
+- **Alternatives:** Access service tokens (require custom headers in every client), or full MCP OAuth 2.1 (much more code for 1–3 users).
+
+## D-012: MCP via the official SDK, stateless
+
+- **Decision:** `@modelcontextprotocol/sdk` with `WebStandardStreamableHTTPServerTransport` in stateless mode.
+- **Alternatives:** A hand-written JSON-RPC server (zero dependencies, but must track the spec manually), or Cloudflare `agents` with Durable Objects (more infrastructure than needed).
+
+## D-013: MIT license
+
+- **Decision:** The project is open source under the MIT license.
+
+## D-014: Plain JS modules for the frontend, no build step
+
+- **Context:** The UI is small, and every build step is one more tool to run and keep in sync.
+- **Decision:** The frontend is plain ES modules, HTML, and CSS in `public/`, served as-is by Workers Static Assets. Unknown paths fall back to `index.html` (single-page application mode), and the Worker runs first only for `/api/*`, `/img/*`, and `/mcp`. Static assets do not pass through the Worker, so `public/_headers` repeats the Worker's security headers.
+- **Alternatives:** TypeScript bundled with `bun build` (adds a build step and generated files for little gain at this size).
+
+## D-015: Development-only Access bypass
+
+- **Context:** Locally there is no Cloudflare Access, so `/api/*` always returns `401` and the UI cannot be used.
+- **Decision:** When the `DEV_ACCESS_EMAIL` var is set (only in `.dev.vars`), `/api/*` and `/img/*` requests to `localhost` or `127.0.0.1` skip the JWT check and use that email as the actor. If the var is set and the request is for any other host, the Worker fails closed with `500`. It never applies to `/mcp`.
+- **Alternatives:** Minting fake Access JWTs locally (more code), or only testing against the deployed app (slow feedback).
+
+---
+
+## Open questions
+
+- Concurrent edits: should `update_document` support optimistic concurrency (for example, an `expected_updated_at` parameter)?
+- Renaming or moving documents: should there be a dedicated `move_document` tool and API?
+- Image deletion: should it be added to v1, and how should images still referenced by documents be handled?
+- Backups: how to export D1 (which has FTS5 virtual tables) and R2 on a schedule.
