@@ -25,7 +25,7 @@ Timestamps are Unix epoch milliseconds (`INTEGER`). Actor columns store the huma
 - Paths are relative (no leading `/`).
 - Segments are separated by `/` and are never empty, `.`, or `..`.
 - Paths contain no control characters.
-- Paths end in `.md`.
+- Paths end in `.md`, and the file name before `.md` is not empty.
 - Maximum length is 512 characters.
 
 There is no folders table. Folders are derived from path prefixes. Revision history is not part of v1.

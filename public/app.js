@@ -1,3 +1,4 @@
+import { closeMenu, isDialogOpen, openDialog, toggleMenu } from "./dialogs.js";
 import { createEditor } from "./editor.js";
 import { renderMarkdown } from "./markdown.js";
 import { serializeMarkdown } from "./serialize.js";
@@ -9,6 +10,8 @@ const MAX_LIST_PAGES = 50;
 const SAVE_DELAY = 1000;
 
 const app = document.getElementById("app");
+const drawer = document.getElementById("drawer");
+const newDoc = document.getElementById("new-doc");
 const drawerToggle = document.getElementById("drawer-toggle");
 const scrim = document.getElementById("scrim");
 const docList = document.getElementById("doc-list");
@@ -28,8 +31,8 @@ let saveQueue = Promise.resolve();
 let saving = 0;
 
 class ApiError extends Error {
-  constructor(status) {
-    super(`Request failed with status ${status}`);
+  constructor(status, message) {
+    super(message ?? `Request failed with status ${status}`);
     this.status = status;
   }
 }
@@ -67,9 +70,10 @@ async function api(url, { method = "GET", body } = {}) {
     credentials: "same-origin",
   });
   if (!response.ok) {
-    throw new ApiError(response.status);
+    const body = await response.json().catch(() => null);
+    throw new ApiError(response.status, body?.error?.message);
   }
-  return response.json();
+  return response.status === 204 ? null : response.json();
 }
 
 function el(tag, attributes = {}, children = []) {
@@ -90,6 +94,38 @@ function folderOf(path) {
   return slash === -1 ? "" : path.slice(0, slash);
 }
 
+function baseName(path) {
+  return path.slice(path.lastIndexOf("/") + 1);
+}
+
+function joinPath(folder, name) {
+  return folder === "" ? name : `${folder}/${name}`;
+}
+
+const SVG = "http://www.w3.org/2000/svg";
+const PLUS = [["path", { d: "M12 6v12" }], ["path", { d: "M6 12h12" }]];
+const MORE = [6, 12, 18].map((cx) => ["circle", { cx, cy: 12, r: 1.1, fill: "currentColor" }]);
+
+function icon(shapes) {
+  const svg = document.createElementNS(SVG, "svg");
+  const attributes = { viewBox: "0 0 24 24", width: 16, height: 16, fill: "none", stroke: "currentColor", "stroke-width": 1.75, "stroke-linecap": "round", "aria-hidden": "true" };
+  for (const [name, value] of Object.entries(attributes)) {
+    svg.setAttribute(name, value);
+  }
+  for (const [tag, shapeAttributes] of shapes) {
+    const shape = document.createElementNS(SVG, tag);
+    for (const [name, value] of Object.entries(shapeAttributes)) {
+      shape.setAttribute(name, value);
+    }
+    svg.append(shape);
+  }
+  return svg;
+}
+
+function rowButton(action, label, shapes) {
+  return el("button", { class: "row-action", type: "button", "data-action": action, "aria-label": label, title: label }, [icon(shapes)]);
+}
+
 // ---------------------------------------------------------------- drawer
 
 function setDrawer(open) {
@@ -100,7 +136,7 @@ function setDrawer(open) {
 drawerToggle.addEventListener("click", () => setDrawer(app.dataset.drawer !== "open"));
 scrim.addEventListener("click", () => setDrawer(false));
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && !WIDE.matches && app.dataset.drawer === "open") {
+  if (event.key === "Escape" && !isDialogOpen() && !WIDE.matches && app.dataset.drawer === "open") {
     setDrawer(false);
     drawerToggle.focus();
   }
@@ -142,23 +178,46 @@ function compareByFolder(a, b) {
 }
 
 function renderList(items) {
+  closeMenu();
   docList.replaceChildren();
   if (items.length === 0) {
     docList.append(el("p", { class: "drawer-note" }, ["No documents yet."]));
     return;
   }
-  // Root documents first, then each folder under its own label.
+  // Root documents first, then each folder under its own label. Each group is a drop target.
   items.sort(compareByFolder);
-  let folder = null;
+  let group = null;
   for (const item of items) {
-    const itemFolder = folderOf(item.path);
-    if (itemFolder !== folder) {
-      folder = itemFolder;
+    const folder = folderOf(item.path);
+    if (group === null || group.dataset.drop !== folder) {
+      group = el("section", { class: "group", "data-drop": folder });
       if (folder !== "") {
-        docList.append(el("p", { class: "folder", title: folder }, [folder]));
+        group.setAttribute("aria-label", folder);
+        group.append(
+          el("div", { class: "row folder-row", draggable: "true", "data-folder": folder }, [
+            el("p", { class: "folder", title: folder }, [folder]),
+            rowButton("new", `New document in ${folder}`, PLUS),
+            rowButton("folder-menu", `Actions for folder ${folder}`, MORE),
+          ]),
+        );
       }
+      docList.append(group);
     }
-    docList.append(el("a", { class: "doc-link", href: docHref(item.path), "data-path": item.path, title: item.path }, [item.title]));
+    group.append(
+      el("div", { class: "row doc-row" }, [
+        el("a", { class: "doc-link", href: docHref(item.path), "data-path": item.path, title: item.path, draggable: "true" }, [item.title]),
+        rowButton("doc-menu", `Actions for ${item.title}`, MORE),
+      ]),
+    );
+  }
+}
+
+async function refreshList() {
+  try {
+    renderList(await loadList());
+    markCurrent(currentPath());
+  } catch (error) {
+    console.error(error);
   }
 }
 
@@ -196,9 +255,13 @@ function hasUnsavedChanges() {
   return current !== null && (saveTimer !== null || saving > 0 || serializeMarkdown(article) !== current.saved);
 }
 
+function setDetails(path, updatedAt) {
+  details.textContent = `${folderOf(path) || path} · Updated ${formatDate(updatedAt)}`;
+}
+
 function updateTitle(meta) {
   document.title = `${meta.title} · Trama`;
-  details.textContent = `${folderOf(meta.path) || meta.path} · Updated ${formatDate(meta.updated_at)}`;
+  setDetails(meta.path, meta.updated_at);
   article.setAttribute("aria-label", meta.title);
   for (const link of docList.querySelectorAll(".doc-link")) {
     if (link.dataset.path === meta.path) {
@@ -390,7 +453,7 @@ function route() {
     showNotice("Not found", "This page does not exist.");
     return;
   }
-  loadDocument(path);
+  return loadDocument(path);
 }
 
 async function navigate(href) {
@@ -401,7 +464,7 @@ async function navigate(href) {
     return;
   }
   window.history.pushState(null, "", href);
-  route();
+  await route();
 }
 
 document.addEventListener("click", (event) => {
@@ -428,6 +491,307 @@ window.addEventListener("popstate", async () => {
   }
   route();
 });
+
+// ------------------------------------------------------------- documents
+
+function cleanPath(value) {
+  return value.trim().replace(/^\/+/, "");
+}
+
+function toDocPath(value) {
+  const path = cleanPath(value);
+  return path === "" || path.endsWith(".md") ? path : `${path}.md`;
+}
+
+function toFolder(value) {
+  return cleanPath(value).replace(/\/+$/, "");
+}
+
+function problemFor(error) {
+  if (error instanceof ApiError) {
+    if (error.status === 401) {
+      return "Your session has expired. Reload the page to sign in again.";
+    }
+    if (error.status === 404) {
+      return "It no longer exists. The list has been refreshed.";
+    }
+    if (error.status === 400 || error.status === 409) {
+      return error.message;
+    }
+  }
+  console.error(error);
+  return "Something went wrong. Try again.";
+}
+
+function showProblem(problem) {
+  openDialog({ heading: "Could not move", text: problem, confirmLabel: "OK", cancel: false, onSubmit: () => {} });
+}
+
+/** Saves pending edits first if the open document is affected by a move or delete. */
+async function settle(affected) {
+  if (current && affected(current.path)) {
+    await save();
+  }
+}
+
+function focusEnd() {
+  const target = article.lastElementChild;
+  if (!target) {
+    return;
+  }
+  article.focus();
+  const selection = window.getSelection();
+  selection.selectAllChildren(target);
+  selection.collapseToEnd();
+}
+
+async function createDocument(folder) {
+  let created = null;
+  const confirmed = await openDialog({
+    heading: "New document",
+    text: "Use / to put it in a folder.",
+    value: folder === "" ? "" : `${folder}/`,
+    confirmLabel: "Create",
+    onSubmit: async (value) => {
+      const path = toDocPath(value);
+      if (path === "" || baseName(path) === ".md") {
+        return "Enter a file name.";
+      }
+      try {
+        await api("/api/documents", { method: "POST", body: { path, content: `# ${baseName(path).slice(0, -".md".length)}\n` } });
+      } catch (error) {
+        return problemFor(error);
+      }
+      created = path;
+    },
+  });
+  if (!confirmed || created === null) {
+    return;
+  }
+  await refreshList();
+  await navigate(docHref(created));
+  if (current?.path === created) {
+    focusEnd();
+  }
+}
+
+/** Resolves to an error message, or to nothing if the document moved. */
+async function moveDocumentTo(from, to) {
+  await settle((path) => path === from);
+  let meta;
+  try {
+    meta = await api("/api/documents/move", { method: "POST", body: { from, to } });
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) {
+      await refreshList();
+    }
+    return problemFor(error);
+  }
+  if (current?.path === from) {
+    current.path = meta.path;
+    window.history.replaceState(null, "", docHref(meta.path));
+    updateTitle(meta);
+  }
+  await refreshList();
+}
+
+/** Resolves to an error message, or to nothing if the folder moved. */
+async function moveFolderTo(from, to) {
+  const inside = (path) => path.startsWith(`${from}/`);
+  await settle(inside);
+  try {
+    await api("/api/folders/move", { method: "POST", body: { from, to } });
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) {
+      await refreshList();
+    }
+    return problemFor(error);
+  }
+  if (current && inside(current.path)) {
+    current.path = joinPath(to, current.path.slice(from.length + 1));
+    window.history.replaceState(null, "", docHref(current.path));
+    setDetails(current.path, current.updatedAt);
+  }
+  await refreshList();
+}
+
+function promptMoveDocument(path) {
+  const nameStart = path.length - baseName(path).length;
+  openDialog({
+    heading: "Move or rename",
+    text: "Use / to put it in a folder.",
+    value: path,
+    selection: [nameStart, path.length - ".md".length],
+    confirmLabel: "Move",
+    onSubmit: (value) => {
+      const to = toDocPath(value);
+      if (to === "" || baseName(to) === ".md") {
+        return "Enter a file name.";
+      }
+      return to === path ? undefined : moveDocumentTo(path, to);
+    },
+  });
+}
+
+function promptMoveFolder(folder) {
+  openDialog({
+    heading: "Move or rename folder",
+    text: "Every document in it moves too. Use / to put it in another folder.",
+    value: folder,
+    selection: [folder.length - baseName(folder).length, folder.length],
+    confirmLabel: "Move",
+    onSubmit: (value) => {
+      const to = toFolder(value);
+      if (to === "") {
+        return "Enter a folder name.";
+      }
+      return to === folder ? undefined : moveFolderTo(folder, to);
+    },
+  });
+}
+
+function promptDelete(path, title) {
+  openDialog({
+    heading: "Delete document",
+    text: `“${title}” (${path}) will be deleted. This cannot be undone.`,
+    confirmLabel: "Delete",
+    danger: true,
+    onSubmit: async () => {
+      await settle((open) => open === path);
+      try {
+        await api(`/api/documents/${encodePath(path)}`, { method: "DELETE" });
+      } catch (error) {
+        if (!(error instanceof ApiError && error.status === 404)) {
+          return problemFor(error);
+        }
+      }
+      if (current?.path === path) {
+        closeDocument();
+        window.history.pushState(null, "", "/");
+        route();
+      }
+      await refreshList();
+    },
+  });
+}
+
+newDoc.addEventListener("click", () => createDocument(""));
+
+docList.addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-action]");
+  if (!button) {
+    return;
+  }
+  const row = button.closest(".row");
+  const { action } = button.dataset;
+  if (action === "new") {
+    createDocument(row.dataset.folder);
+  } else if (action === "folder-menu") {
+    const { folder } = row.dataset;
+    toggleMenu(button, `Folder ${folder}`, [{ label: "Move or rename…", run: () => promptMoveFolder(folder) }]);
+  } else if (action === "doc-menu") {
+    const link = row.querySelector(".doc-link");
+    const { path } = link.dataset;
+    const title = link.textContent;
+    toggleMenu(button, title, [
+      { label: "Move or rename…", run: () => promptMoveDocument(path) },
+      { label: "Delete…", danger: true, run: () => promptDelete(path, title) },
+    ]);
+  }
+});
+
+// ------------------------------------------------------------ drag and drop
+
+const DRAG_TYPE = "application/x-trama-path";
+/** What is being dragged: `{ kind: "doc" | "folder", path }`. */
+let drag = null;
+let dropTarget = null;
+
+/** Where the dragged item would end up if dropped in `folder`, or null if it cannot go there. */
+function destination(folder) {
+  if (!drag) {
+    return null;
+  }
+  if (drag.kind === "folder" && (folder === drag.path || folder.startsWith(`${drag.path}/`))) {
+    return null;
+  }
+  const to = joinPath(folder, baseName(drag.path));
+  return to === drag.path ? null : to;
+}
+
+function setDropTarget(zone) {
+  if (zone === dropTarget) {
+    return;
+  }
+  dropTarget?.classList.remove("drop-target");
+  dropTarget = zone;
+  zone?.classList.add("drop-target");
+}
+
+function endDrag() {
+  drag = null;
+  setDropTarget(null);
+  delete drawer.dataset.dragging;
+}
+
+docList.addEventListener("dragstart", (event) => {
+  const link = event.target.closest(".doc-link");
+  const folderRow = event.target.closest(".folder-row");
+  if (link) {
+    drag = { kind: "doc", path: link.dataset.path };
+  } else if (folderRow) {
+    drag = { kind: "folder", path: folderRow.dataset.folder };
+  } else {
+    return;
+  }
+  closeMenu();
+  event.dataTransfer.effectAllowed = "move";
+  // A private type, so dropping into the editor or elsewhere inserts nothing.
+  event.dataTransfer.setData(DRAG_TYPE, drag.path);
+  // Changing the DOM during dragstart can cancel the drag in some browsers.
+  requestAnimationFrame(() => {
+    if (drag) {
+      drawer.dataset.dragging = "true";
+    }
+  });
+});
+
+drawer.addEventListener("dragover", (event) => {
+  const zone = drag ? event.target.closest("[data-drop]") : null;
+  if (!zone || destination(zone.dataset.drop) === null) {
+    setDropTarget(null);
+    return;
+  }
+  event.preventDefault();
+  event.dataTransfer.dropEffect = "move";
+  setDropTarget(zone);
+});
+
+drawer.addEventListener("dragleave", (event) => {
+  if (!drawer.contains(event.relatedTarget)) {
+    setDropTarget(null);
+  }
+});
+
+drawer.addEventListener("drop", async (event) => {
+  const zone = drag ? event.target.closest("[data-drop]") : null;
+  if (!zone) {
+    return;
+  }
+  event.preventDefault();
+  const { kind, path } = drag;
+  const to = destination(zone.dataset.drop);
+  endDrag();
+  if (to === null) {
+    return;
+  }
+  const problem = kind === "doc" ? await moveDocumentTo(path, to) : await moveFolderTo(path, to);
+  if (problem) {
+    showProblem(problem);
+  }
+});
+
+drawer.addEventListener("dragend", endDrag);
 
 // ------------------------------------------------------------------ boot
 

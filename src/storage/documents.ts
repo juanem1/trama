@@ -56,6 +56,9 @@ export function validatePath(path: unknown): string {
       throw badRequest("invalid_path", "Path segments must not be empty, '.' or '..'");
     }
   }
+  if (path.endsWith("/.md") || path === ".md") {
+    throw badRequest("invalid_path", "File name must not be empty");
+  }
   return path;
 }
 
@@ -205,6 +208,130 @@ export async function updateDocument(
 
 export async function documentExists(db: D1Database, path: string): Promise<boolean> {
   return (await db.prepare("SELECT 1 FROM documents WHERE path = ?1").bind(path).first()) !== null;
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  return error instanceof Error && /UNIQUE constraint failed/i.test(error.message);
+}
+
+function alreadyExists(): HttpError {
+  return new HttpError(409, "already_exists", "A document with this path already exists");
+}
+
+/**
+ * Moves a document to a new path. The content and `updated_at` are kept; only
+ * the title is recomputed, because it can come from the file name.
+ */
+export async function moveDocument(db: D1Database, from: string, to: string): Promise<DocumentMeta | null> {
+  if (from === to) {
+    throw badRequest("invalid_path", "The new path must be different");
+  }
+  const document = await getDocument(db, from);
+  if (!document) {
+    return null;
+  }
+  let moved: DocumentMeta | null;
+  try {
+    moved = await db
+      .prepare(
+        `UPDATE documents SET path = ?2, title = ?3
+         WHERE path = ?1 AND updated_at = ?4
+         RETURNING ${META_COLUMNS}`,
+      )
+      .bind(from, to, deriveTitle(to, document.content), document.updated_at)
+      .first<DocumentMeta>();
+  } catch (error) {
+    if (isUniqueViolation(error)) {
+      throw alreadyExists();
+    }
+    throw error;
+  }
+  if (!moved && (await documentExists(db, from))) {
+    throw new HttpError(409, "conflict", "The document changed while it was being moved");
+  }
+  return moved;
+}
+
+/** A folder is a path prefix without the trailing slash, for example `notes/ideas`. */
+export function validateFolder(folder: unknown): string {
+  if (typeof folder !== "string" || folder.length === 0) {
+    throw badRequest("invalid_folder", "Folder is required");
+  }
+  if (folder.length > MAX_PATH_LENGTH) {
+    throw badRequest("invalid_folder", `Folder must be at most ${MAX_PATH_LENGTH} characters`);
+  }
+  if (/[\u0000-\u001f\u007f]/.test(folder)) {
+    throw badRequest("invalid_folder", "Folder must not contain control characters");
+  }
+  for (const segment of folder.split("/")) {
+    if (segment === "" || segment === "." || segment === "..") {
+      throw badRequest("invalid_folder", "Folder segments must not be empty, '.' or '..'");
+    }
+  }
+  return folder;
+}
+
+// Valid paths never contain control characters, so this prefix cannot collide with a document.
+const MOVE_PREFIX = "\u0001move/";
+
+/** Moves every document under `from/` to `to/`, atomically. Returns how many documents moved. */
+export async function moveFolder(db: D1Database, from: string, to: string): Promise<number> {
+  if (to === from || to.startsWith(`${from}/`)) {
+    throw badRequest("invalid_folder", "A folder cannot be moved into itself");
+  }
+  const source = `${from}/`;
+  const target = `${to}/`;
+  const prefixed = (prefix: string) =>
+    db
+      .prepare("SELECT path FROM documents WHERE substr(path, 1, length(?1)) = ?1")
+      .bind(prefix)
+      .all<{ path: string }>()
+      .then(({ results }) => results.map((row) => row.path));
+
+  const moving = await prefixed(source);
+  if (moving.length === 0) {
+    return 0;
+  }
+  const movingSet = new Set(moving);
+  const nextPaths = new Set<string>();
+  for (const path of moving) {
+    const next = target + path.slice(source.length);
+    if (next.length > MAX_PATH_LENGTH) {
+      throw badRequest("invalid_path", `Path must be at most ${MAX_PATH_LENGTH} characters: ${next}`);
+    }
+    nextPaths.add(next);
+  }
+  for (const existing of await prefixed(target)) {
+    if (nextPaths.has(existing) && !movingSet.has(existing)) {
+      throw alreadyExists();
+    }
+  }
+
+  // Two steps, so documents in the same move never collide with each other mid-update.
+  try {
+    const [, result] = await db.batch([
+      db
+        .prepare(
+          `UPDATE documents SET path = ?2 || substr(path, length(?1) + 1)
+           WHERE substr(path, 1, length(?1)) = ?1`,
+        )
+        .bind(source, MOVE_PREFIX),
+      db
+        .prepare(
+          `UPDATE documents SET path = ?2 || substr(path, length(?1) + 1)
+           WHERE substr(path, 1, length(?1)) = ?1
+           RETURNING path`,
+        )
+        .bind(MOVE_PREFIX, target),
+    ]);
+    // `meta.changes` also counts the FTS trigger writes.
+    return result?.results.length ?? 0;
+  } catch (error) {
+    if (isUniqueViolation(error)) {
+      throw alreadyExists();
+    }
+    throw error;
+  }
 }
 
 export async function deleteDocument(db: D1Database, path: string): Promise<boolean> {

@@ -12,6 +12,13 @@
       <aside class="drawer" id="drawer" aria-label="Documents">
         <div class="drawer-head">
           <a class="brand" href="/">Trama</a>
+          <button class="icon-button" id="new-doc" type="button" aria-label="New document" title="New document">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 5.5v13"></path>
+              <path d="M5.5 12h13"></path>
+            </svg>
+          </button>
+          <div class="drop-root" id="drop-root" data-drop="">Move to the top level</div>
         </div>
         <nav class="drawer-list" id="doc-list" aria-busy="true"></nav>
       </aside>
@@ -104,5 +111,26 @@
         </div>
       </div>
     </div>
+
+    <dialog class="dialog" id="file-dialog" aria-labelledby="file-dialog-title">
+      <form method="dialog">
+        <h2 class="dialog-title" id="file-dialog-title"></h2>
+        <p class="dialog-message" id="file-dialog-message"></p>
+        <input
+          class="dialog-input"
+          id="file-dialog-input"
+          type="text"
+          aria-labelledby="file-dialog-title"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+        />
+        <p class="dialog-error" id="file-dialog-error" role="alert" hidden></p>
+        <div class="dialog-actions">
+          <button class="text-button" id="file-dialog-cancel" type="button">Cancel</button>
+          <button class="text-button strong" id="file-dialog-confirm" type="submit"></button>
+        </div>
+      </form>
+    </dialog>
   </body>
 </html>

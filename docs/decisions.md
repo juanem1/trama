@@ -113,11 +113,17 @@ Format: **Context → Decision → Alternatives considered.**
 - **Decision:** Supersedes the `gfm: false` of [D-016](#d-016-marked-as-the-markdown-parser): the lexer runs with `gfm: true`. The renderer still builds every node itself, so raw HTML stays text and URLs are still filtered; task checkboxes are `<input>` elements created by the renderer, and table alignment is a `data-align` attribute because the editor strips inline styles. The canonical style of [D-017](#d-017-wysiwyg-editing-with-canonical-markdown) adds `~~del~~`, tables with pipes on both ends, and `- [ ]` / `- [x]` items. Clicking a checkbox saves the document. Table cells hold one line of inline content. The toolbar inserts a table, and right-clicking a cell (or Shift+F10) opens a menu to insert, delete, and align rows and columns, or delete the table; Tab in the last cell adds a row.
 - **Alternatives:** Keeping CommonMark only; GFM rendering without editing support (edits would drop tables and checkboxes on save).
 
+## D-020: Moving documents and folders
+
+- **Context:** Documents need to be created, renamed, moved between folders, and deleted from the UI. Folders only exist as path prefixes ([D-008](#d-008-folder-like-paths-no-history-in-v1)).
+- **Decision:** `POST /api/documents/move` (`{ from, to }`) changes one document's path, and `POST /api/folders/move` (`{ from, to }`) changes the prefix of every document in a folder, atomically, failing with `409` if any destination already exists. A move keeps the content and `updated_at`, so an editor that has the document open keeps saving without a conflict; the UI just updates its path and URL. Links to the old path in other documents are not rewritten. In the drawer, documents and folders have a menu to move, rename, or delete them, folders have a button to create a document inside, and documents and folders can be dragged onto another folder or to the top level.
+- **Alternatives:** Moving as create plus delete from the client (not atomic, loses `created_at`); rewriting links on move (rewrites other people's documents without them editing).
+
 ---
 
 ## Open questions
 
 - Concurrent edits from MCP: should `update_document` accept `expected_updated_at` like the HTTP API ([D-018](#d-018-optimistic-concurrency-for-document-updates))?
-- Renaming or moving documents: should there be a dedicated `move_document` tool and API?
+- MCP: should agents get `move_document` and `move_folder` tools, like the HTTP API ([D-020](#d-020-moving-documents-and-folders))?
 - Image deletion: should it be added to v1, and how should images still referenced by documents be handled?
 - Backups: how to export D1 (which has FTS5 virtual tables) and R2 on a schedule.

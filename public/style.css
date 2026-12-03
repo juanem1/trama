@@ -15,6 +15,7 @@
   --press: rgba(30, 29, 26, 0.075);
   --accent: #3f6b5e;
   --selection: rgba(63, 107, 94, 0.16);
+  --danger: #a3413a;
   --code: #efece5;
   --shadow: 0 1px 2px rgba(30, 29, 26, 0.06), 0 16px 40px -12px rgba(30, 29, 26, 0.22);
 
@@ -96,11 +97,99 @@ button {
 }
 
 .drawer-head {
+  position: relative;
   display: flex;
   align-items: center;
+  justify-content: space-between;
   flex: none;
   height: var(--bar);
-  padding: 0 20px;
+  padding: 0 12px 0 20px;
+}
+
+/* Shown over the head while dragging, to move an item out of its folder. */
+.drop-root {
+  position: absolute;
+  inset: 8px 10px;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  border: 1px dashed var(--faint);
+  border-radius: var(--radius);
+  background: var(--paper-2);
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.drawer[data-dragging] .drop-root {
+  display: flex;
+}
+
+.drop-root.drop-target {
+  border: 1px solid var(--accent);
+  background: var(--selection);
+  color: var(--accent);
+}
+
+.group {
+  border-radius: var(--radius);
+}
+
+.group.drop-target {
+  background: var(--selection);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: var(--radius);
+}
+
+.folder-row {
+  margin: 20px 0 6px;
+  padding-right: 2px;
+}
+
+.group:first-child .folder-row {
+  margin-top: 8px;
+}
+
+.folder-row[draggable="true"] {
+  cursor: grab;
+}
+
+.row-action {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  opacity: 0;
+  transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
+}
+
+.row:is(:hover, :focus-within) .row-action,
+.row-action[aria-expanded="true"] {
+  opacity: 1;
+}
+
+.row-action:hover {
+  background: var(--press);
+  color: var(--ink);
+}
+
+@media (hover: none) {
+  .row-action {
+    opacity: 1;
+  }
 }
 
 .drawer-list {
@@ -110,7 +199,9 @@ button {
 }
 
 .folder {
-  margin: 20px 10px 6px;
+  flex: 1;
+  min-width: 0;
+  margin: 0 0 0 10px;
   color: var(--faint);
   font-size: 11px;
   font-weight: 600;
@@ -121,12 +212,23 @@ button {
   white-space: nowrap;
 }
 
-.folder:first-child {
-  margin-top: 8px;
+.doc-row {
+  padding-right: 2px;
+  transition: background-color 120ms ease;
+}
+
+.doc-row:hover {
+  background: var(--hover);
+}
+
+.doc-row:has(> .doc-link[aria-current="page"]) {
+  background: var(--press);
 }
 
 .doc-link {
   display: block;
+  flex: 1;
+  min-width: 0;
   padding: 7px 10px;
   border-radius: var(--radius);
   color: var(--ink-2);
@@ -139,12 +241,10 @@ button {
 }
 
 .doc-link:hover {
-  background: var(--hover);
   color: var(--ink);
 }
 
 .doc-link[aria-current="page"] {
-  background: var(--press);
   color: var(--ink);
   font-weight: 500;
 }
@@ -634,8 +734,9 @@ button {
   font-size: 12px;
 }
 
-/* Right click on a table cell in the editor. */
-.table-menu {
+/* Right click on a table cell in the editor, and the drawer's action menus. */
+.table-menu,
+.menu {
   position: absolute;
   z-index: 40;
   display: flex;
@@ -649,7 +750,8 @@ button {
   font-family: var(--ui);
 }
 
-.table-menu-item {
+.table-menu-item,
+.menu-item {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -664,7 +766,8 @@ button {
   cursor: pointer;
 }
 
-.table-menu-item:is(:hover, :focus-visible, :focus) {
+.table-menu-item:is(:hover, :focus-visible, :focus),
+.menu-item:is(:hover, :focus-visible, :focus) {
   background: var(--hover);
   color: var(--ink);
   outline: none;
@@ -681,10 +784,114 @@ button {
   content: "✓";
 }
 
+.menu {
+  position: fixed;
+  min-width: 170px;
+}
+
+.menu-item {
+  padding-left: 10px;
+}
+
+.menu-item.danger,
+.menu-item.danger:is(:hover, :focus-visible, :focus) {
+  color: var(--danger);
+}
+
 .table-menu-separator {
   height: 1px;
   margin: 4px 6px;
   background: var(--rule);
+}
+
+/* Asks for a path, or confirms an action. */
+.dialog {
+  width: min(100% - 32px, 420px);
+  padding: 20px 20px 14px;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  background: var(--paper);
+  box-shadow: var(--shadow);
+  color: var(--ink-2);
+  font-family: var(--ui);
+}
+
+.dialog::backdrop {
+  background: rgba(30, 29, 26, 0.18);
+}
+
+.dialog-title {
+  margin: 0 0 6px;
+  color: var(--ink);
+  font-family: var(--prose);
+  font-size: 20px;
+  font-weight: 400;
+}
+
+.dialog-message {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.dialog-message[hidden],
+.dialog-input[hidden],
+.dialog-error[hidden],
+.dialog-actions [hidden] {
+  display: none;
+}
+
+.dialog-input {
+  width: 100%;
+  height: var(--control);
+  padding: 0 10px;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--ink);
+  font: 14px var(--mono);
+}
+
+.dialog-input:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.dialog-error {
+  margin: 8px 0 0;
+  color: var(--danger);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-top: 16px;
+}
+
+.dialog-actions .text-button {
+  min-width: 80px;
+  height: var(--control);
+  padding: 0 16px;
+  border-radius: var(--radius);
+  font-size: 14px;
+}
+
+.text-button.strong.danger {
+  background: var(--danger);
+}
+
+.text-button.strong.danger:hover {
+  background: #8c3731;
+}
+
+.text-button:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 /* Shown on the empty page and on errors. */

@@ -2,7 +2,7 @@
 
 A tiny, self-hosted, open-source workspace for markdown notes and images, with access for AI agents over MCP. It runs entirely on Cloudflare and is private by default.
 
-> **Status:** pre-alpha. The documentation describes the intended design. Only the documents JSON API (`/api/documents`, `/api/search`) and a UI to list, read, and edit documents in place are implemented so far.
+> **Status:** pre-alpha. The documentation describes the intended design. Only the documents JSON API (`/api/documents`, `/api/folders`, `/api/search`) and a UI to list, read, edit in place, create, move, rename, and delete documents are implemented so far.
 
 ## Features
 

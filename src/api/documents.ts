@@ -8,15 +8,19 @@ import {
   documentExists,
   getDocument,
   listDocuments,
+  moveDocument,
+  moveFolder,
   parseLimit,
   searchDocuments,
   updateDocument,
   validateContent,
   validateExpectedUpdatedAt,
+  validateFolder,
   validatePath,
 } from "../storage/documents";
 
 const DOCUMENTS_PREFIX = "/api/documents/";
+const MAX_MOVE_BODY_BYTES = 4 * MAX_PATH_LENGTH + 1024;
 // JSON escaping can expand content, so the body may be larger than the content limit.
 const MAX_BODY_BYTES = 2 * MAX_CONTENT_BYTES + 4096;
 
@@ -102,6 +106,30 @@ async function handleDocument(request: Request, env: Env, url: URL, actor: strin
   return noContent();
 }
 
+async function handleMoveDocument(request: Request, env: Env): Promise<Response> {
+  if (request.method !== "POST") {
+    return methodNotAllowed(["POST"]);
+  }
+  const body = asObject(await readJsonBody(request, MAX_MOVE_BODY_BYTES));
+  const moved = await moveDocument(env.DB, validatePath(body.from), validatePath(body.to));
+  if (!moved) {
+    throw notFound();
+  }
+  return json(moved);
+}
+
+async function handleMoveFolder(request: Request, env: Env): Promise<Response> {
+  if (request.method !== "POST") {
+    return methodNotAllowed(["POST"]);
+  }
+  const body = asObject(await readJsonBody(request, MAX_MOVE_BODY_BYTES));
+  const moved = await moveFolder(env.DB, validateFolder(body.from), validateFolder(body.to));
+  if (moved === 0) {
+    throw notFound();
+  }
+  return json({ moved });
+}
+
 async function handleSearch(request: Request, env: Env, url: URL): Promise<Response> {
   if (request.method !== "GET") {
     return methodNotAllowed(["GET"]);
@@ -117,8 +145,15 @@ export async function handleApi(request: Request, env: Env, url: URL): Promise<R
   if (url.pathname === "/api/documents") {
     return handleCollection(request, env, url, actor);
   }
+  // Not a document path: those always end in `.md`.
+  if (url.pathname === "/api/documents/move") {
+    return handleMoveDocument(request, env);
+  }
   if (url.pathname.startsWith(DOCUMENTS_PREFIX)) {
     return handleDocument(request, env, url, actor);
+  }
+  if (url.pathname === "/api/folders/move") {
+    return handleMoveFolder(request, env);
   }
   if (url.pathname === "/api/search") {
     return handleSearch(request, env, url);
