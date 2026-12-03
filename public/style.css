@@ -1079,6 +1079,50 @@ button {
   background: var(--rule);
 }
 
+/* Typing "/" in the editor: blocks to insert, filtered by what follows it. */
+.slash-menu {
+  position: absolute;
+  z-index: 40;
+  width: 240px;
+  max-height: min(320px, 50vh);
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--paper);
+  box-shadow: var(--shadow);
+  font-family: var(--ui);
+}
+
+.slash-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 6px;
+  color: var(--ink-2);
+  font: 13px var(--ui);
+  cursor: pointer;
+}
+
+.slash-menu-item[aria-selected="true"] {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.slash-menu-hint {
+  color: var(--faint);
+  font: 12px var(--mono);
+}
+
+.slash-menu-empty {
+  padding: 6px 10px;
+  color: var(--faint);
+  font: 13px var(--ui);
+}
+
 /* Asks for a path, or confirms an action. */
 .dialog {
   width: min(100% - 32px, 420px);

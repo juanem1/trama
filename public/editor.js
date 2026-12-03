@@ -4,6 +4,7 @@
 // use our own snapshots so they work the same way for every change.
 
 import { checkbox, renderMarkdown, safeHref, safeImageSrc } from "./markdown.js";
+import { createSlashMenu, matchCommands } from "./slash.js";
 
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
 const TEXT_BLOCKS = "p, h1, h2, h3, h4, h5, h6, li, pre, th, td, div";
@@ -362,6 +363,8 @@ class History {
 
   /** Records the current state before a change. Typing of the same kind is grouped until a pause. */
   record(kind = "command") {
+    // While a slash command runs, the commands it reuses join its single undo step.
+    if (this.paused) return;
     const now = Date.now();
     const typing = kind === "insert" || kind === "delete";
     if (typing && kind === this.lastKind && now - this.lastTime < TYPING_PAUSE) {
@@ -682,6 +685,7 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
 
   function load(fragment) {
     closePopover();
+    closeSlash();
     hideLinkChip();
     root.replaceChildren(fragment);
     root.contentEditable = "true";
@@ -693,6 +697,7 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
 
   function disable() {
     closePopover();
+    closeSlash();
     hideLinkChip();
     root.contentEditable = "false";
     root.removeAttribute("contenteditable");
@@ -1411,6 +1416,220 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
     return false;
   }
 
+  // ------------------------------------------------------ slash commands
+
+  // "/" at the start of a block or after a space opens a menu of blocks; the
+  // text typed after it filters the menu. `slash` is where that "/" is.
+  let slash = null;
+  const slashMenu = createSlashMenu(root, applySlash);
+
+  /** The text typed after the "/", or null if the caret has left it. */
+  function slashQuery() {
+    const range = selectionRange();
+    if (!slash || !range?.collapsed) return null;
+    const { text, offset } = slash;
+    if (range.startContainer !== text || !text.isConnected || range.startOffset <= offset || text.data[offset] !== "/") return null;
+    return text.data.slice(offset + 1, range.startOffset);
+  }
+
+  function closeSlash() {
+    if (!slash) return;
+    slash = null;
+    slashMenu.close();
+  }
+
+  function updateSlash() {
+    if (!slash) return;
+    const query = slashQuery();
+    // A space after a query that matches nothing means it was just text.
+    if (query === null || (/\s$/.test(query) && matchCommands(query).length === 0)) {
+      closeSlash();
+      return;
+    }
+    const at = document.createRange();
+    at.setStart(slash.text, slash.offset);
+    at.setEnd(slash.text, slash.offset + 1);
+    slashMenu.show(query, at.getBoundingClientRect());
+  }
+
+  /** Opens the menu if a "/" was just typed where a command can start. */
+  function openSlash() {
+    const range = selectionRange();
+    if (!range?.collapsed || range.startContainer.nodeType !== Node.TEXT_NODE) return;
+    const text = range.startContainer;
+    const offset = range.startOffset - 1;
+    if (offset < 0 || text.data[offset] !== "/" || text.parentElement.closest("pre, code, a, th, td")) return;
+    const block = currentBlock(range);
+    if (!block) return;
+    const before = textBefore(block, range).slice(0, -1);
+    if (before !== "" && !/\s$/.test(before)) return;
+    slash = { text, offset };
+    updateSlash();
+  }
+
+  function handleSlashKey(event) {
+    if (event.altKey || event.ctrlKey || event.metaKey) return false;
+    switch (event.key) {
+      case "ArrowDown":
+      case "ArrowUp":
+        slashMenu.move(event.key === "ArrowDown" ? 1 : -1);
+        return true;
+      case "Enter":
+      case "Tab": {
+        const id = slashMenu.active();
+        if (!id) {
+          closeSlash();
+          return false;
+        }
+        applySlash(id);
+        return true;
+      }
+      case "Escape":
+        closeSlash();
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  /** Leaves a top-level list: items after `item` move to a new list after the paragraph that replaces it. */
+  function leaveList(item) {
+    const list = item.parentElement;
+    const rest = document.createElement(list.tagName);
+    for (let next = item.nextSibling; next; next = item.nextSibling) rest.append(next);
+    const p = emptyParagraph();
+    list.after(p);
+    if (rest.children.length > 0) p.after(rest);
+    item.remove();
+    if (list.children.length === 0) list.remove();
+    setCaret(p, 0);
+    return p;
+  }
+
+  /** Turns an empty list item into an empty paragraph outside the list. */
+  function liftItem(item) {
+    const list = item.parentElement;
+    if (list.parentElement?.tagName !== "LI") return leaveList(item);
+    // A nested item: the paragraph goes after the whole list.
+    const top = topLevel(item);
+    item.remove();
+    if (list.children.length === 0) list.remove();
+    const p = emptyParagraph();
+    top.after(p);
+    setCaret(p, 0);
+    return p;
+  }
+
+  /** Removes the "/" and the query, and runs the command on the block, or on a new one below it if it has content. */
+  function applySlash(id) {
+    const query = slashQuery();
+    const at = slash;
+    closeSlash();
+    if (query === null) return;
+    history.record();
+    history.paused = true;
+    try {
+      at.text.deleteData(at.offset, query.length + 1);
+      setCaret(at.text, at.offset);
+      let block = currentBlock();
+      // A paragraph in a loose list item counts as the item.
+      if (block?.parentElement?.tagName === "LI") block = block.parentElement;
+      if (block) {
+        if (!isEmpty(block) || block.querySelector("ul, ol")) {
+          const below = block.tagName === "LI" ? document.createElement("li") : document.createElement("p");
+          block.after(below);
+          block = below;
+        }
+        const box = [...block.children].find(isTaskBox);
+        block.replaceChildren(...(box ? [box] : []), document.createElement("br"));
+        setCaret(block, box ? 1 : 0);
+        runSlashCommand(id, block);
+      }
+    } finally {
+      history.paused = false;
+    }
+    changed();
+  }
+
+  function runSlashCommand(id, block) {
+    if (block.tagName === "LI") {
+      const list = block.parentElement.tagName;
+      const box = [...block.children].find(isTaskBox);
+      if ((id === "ul" || id === "task") && list === "UL") {
+        if (id === "task" && !box) block.prepend(checkbox(false));
+        if (id === "ul" && box) box.remove();
+        setCaret(block, id === "task" ? 1 : 0);
+        return;
+      }
+      if (id === "ol" && list === "OL") return;
+      block = liftItem(block);
+    }
+    if (/^(p|h[1-6])$/.test(id)) {
+      setBlock(id, false);
+      return;
+    }
+    // Lists, tables, and the rest replace an empty paragraph, not an empty heading.
+    if (/^H[1-6]$/.test(block.tagName)) block = replaceTag(block, "p");
+    switch (id) {
+      case "ul":
+      case "ol":
+        toggleList(id);
+        break;
+      case "task": {
+        const item = makeList(block, "ul");
+        item.prepend(checkbox(false));
+        setCaret(item, 1);
+        break;
+      }
+      case "quote":
+        if (!block.closest("blockquote")) toggleQuote();
+        break;
+      case "codeblock":
+        toggleCodeBlock();
+        break;
+      case "table":
+        insertTable();
+        break;
+      case "rule":
+        insertRule();
+        break;
+      case "image":
+        onPickImages(selectionRange()?.cloneRange() ?? null);
+        break;
+    }
+  }
+
+  /** Splits a to-do item at the caret; the new item after it gets an unchecked checkbox. */
+  function splitTaskItem(item, range) {
+    if (!range.collapsed) range.deleteContents();
+    const created = document.createElement("li");
+    created.append(checkbox(false));
+    if (textBefore(item, range) === "" && !item.querySelector("img")) {
+      // At the start of the item: an empty item goes above, and the caret stays.
+      created.append(document.createElement("br"));
+      item.before(created);
+      return;
+    }
+    const tail = document.createRange();
+    tail.setStart(range.startContainer, range.startOffset);
+    tail.setEnd(item, item.childNodes.length);
+    created.append(tail.extractContents());
+    item.after(created);
+    for (const p of created.querySelectorAll("p")) fill(p);
+    if (created.textContent.replace(/\u200b/g, "") === "" && !created.querySelector("br, img")) {
+      created.append(document.createElement("br"));
+    }
+    const walker = document.createTreeWalker(created, NodeFilter.SHOW_TEXT);
+    let text = walker.nextNode();
+    while (text && text.data === "") text = walker.nextNode();
+    if (text) {
+      setCaret(text, 0);
+    } else {
+      const br = created.querySelector("br");
+      setCaret(br.parentNode, [...br.parentNode.childNodes].indexOf(br));
+    }
+  }
+
   // --------------------------------------------------------------- keys
 
   function handleEnter(event) {
@@ -1455,18 +1674,16 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
 
     if (!event.shiftKey && range.collapsed && block.tagName === "LI" && block.textContent.replace(/[\u200b\s]/g, "") === "" && !block.querySelector("img, ul, ol")) {
       history.record();
-      if (!outdentItem(block)) {
-        // Leave the list: items after this one move to a new list after the paragraph.
-        const list = block.parentElement;
-        const rest = document.createElement(list.tagName);
-        for (let next = block.nextSibling; next; next = block.nextSibling) rest.append(next);
-        const p = emptyParagraph();
-        list.after(p);
-        if (rest.children.length > 0) p.after(rest);
-        block.remove();
-        if (list.children.length === 0) list.remove();
-        setCaret(p, 0);
-      }
+      if (!outdentItem(block)) leaveList(block);
+      changed();
+      return true;
+    }
+
+    // Enter in a to-do item starts another to-do item.
+    const item = block.closest("li");
+    if (!event.shiftKey && item && root.contains(item) && (block === item || block.parentElement === item) && isTaskBox(item.firstElementChild)) {
+      history.record();
+      splitTaskItem(item, range);
       changed();
       return true;
     }
@@ -1696,6 +1913,11 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
 
   root.addEventListener("keydown", (event) => {
     if (!enabled() || event.isComposing) return;
+    if (slash && handleSlashKey(event)) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     let handled = false;
     if (isMod(event)) {
       handled = handleShortcut(event);
@@ -1740,7 +1962,11 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
       if ("*_`)".includes(last) && inlineAutoformat()) return;
     }
     changed();
+    if (slash) updateSlash();
+    else if (event.inputType === "insertText" && event.data?.endsWith("/")) openSlash();
   });
+
+  root.addEventListener("focusout", () => closeSlash());
 
   function insertSanitized(dataTransfer, range) {
     const html = dataTransfer.getData("text/html");
@@ -1894,6 +2120,7 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
 
   document.addEventListener("selectionchange", () => {
     if (popover && !popover.node.contains(document.activeElement)) closePopover();
+    updateSlash();
     updateLinkChip();
     const range = selectionRange();
     if (range) {

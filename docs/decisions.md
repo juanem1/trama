@@ -131,6 +131,12 @@ Format: **Context → Decision → Alternatives considered.**
 - **Decision:** A switch in the header, shown only for documents, toggles between the editor (the default on every open) and a textarea with the markdown source. Without unsaved edits it shows the source exactly as stored. Edits there are saved verbatim, with the same autosave and conflict handling; switching back renders the source in the editor without writing it, so the canonical rewrite only happens on the next edit in the editor.
 - **Alternatives:** A read-only source view; a hybrid view that shows the source of the block being edited.
 
+## D-023: Slash commands
+
+- **Context:** Creating blocks needs the toolbar, a shortcut, or knowing the markdown to type, which breaks the flow of writing.
+- **Decision:** Typing `/` at the start of a block or after a space opens a menu of blocks, as in Notion: text, headings 1 to 6, bulleted, numbered, and to-do lists, quote, code block, table, divider, and image. What follows the `/` filters the menu by name or alias (`h2`, `todo`, `hr`); arrows move, Enter or Tab choose, and Escape closes it, leaving the text. Choosing removes the `/` and the filter, then converts the block if it is empty, or inserts a new block below it otherwise. It is one undo step. The menu is not offered in code, links, or table cells. It reuses the toolbar's actions, and to-do items are list items with a checkbox, as in [D-019](#d-019-github-flavored-markdown); Enter in a to-do item starts another one.
+- **Alternatives:** Only the toolbar and markdown autoformat; a menu only on empty blocks.
+
 ---
 
 ## Open questions
