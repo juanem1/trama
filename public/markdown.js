@@ -4,7 +4,7 @@
 
 import { Lexer } from "./vendor/marked.esm.js";
 
-const OPTIONS = { gfm: false };
+const OPTIONS = { gfm: true };
 
 /** Strips everything a browser ignores in a URL, so "java\tscript:" is seen as "javascript:". */
 function normalizeUrl(url) {
@@ -78,6 +78,8 @@ function inlineNode(token) {
       return el("strong", [renderInline(token.tokens)]);
     case "em":
       return el("em", [renderInline(token.tokens)]);
+    case "del":
+      return el("del", [renderInline(token.tokens)]);
     case "codespan":
       return el("code", [token.text]);
     case "br":
@@ -86,6 +88,9 @@ function inlineNode(token) {
       return link(token);
     case "image":
       return image(token);
+    // A task item's checkbox; list() puts it at the start of the item.
+    case "checkbox":
+      return "";
     default:
       // Raw HTML and anything else is shown as its source text.
       return token.raw ?? token.text ?? "";
@@ -152,6 +157,8 @@ function blockNode(token) {
       return el("blockquote", [renderBlocks(token.tokens)]);
     case "list":
       return list(token);
+    case "table":
+      return table(token);
     case "code": {
       let text = token.text;
       // marked keeps one newline too many when a fenced block ends in a blank line.
@@ -185,7 +192,40 @@ function list(token) {
     node.setAttribute("start", String(token.start));
   }
   for (const item of token.items) {
-    node.append(el("li", [renderBlocks(item.tokens)]));
+    const li = el("li", [renderBlocks(item.tokens)]);
+    if (item.task) {
+      li.prepend(checkbox(item.checked));
+    }
+    node.append(li);
+  }
+  return node;
+}
+
+export function checkbox(checked) {
+  const input = el("input");
+  input.type = "checkbox";
+  input.contentEditable = "false";
+  input.defaultChecked = Boolean(checked);
+  return input;
+}
+
+const ALIGNMENTS = new Set(["left", "center", "right"]);
+
+function tableCell(tag, cell, align) {
+  const node = el(tag, [renderInline(cell.tokens)]);
+  // An attribute, not a style: the editor strips inline styles.
+  if (ALIGNMENTS.has(align)) {
+    node.dataset.align = align;
+  }
+  return node;
+}
+
+function table(token) {
+  const head = el("tr", token.header.map((cell, i) => tableCell("th", cell, token.align[i])));
+  const rows = token.rows.map((row) => el("tr", row.map((cell, i) => tableCell("td", cell, token.align[i]))));
+  const node = el("table", [el("thead", [head])]);
+  if (rows.length > 0) {
+    node.append(el("tbody", rows));
   }
   return node;
 }

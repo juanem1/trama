@@ -107,6 +107,12 @@ Format: **Context → Decision → Alternatives considered.**
 - **Decision:** `PUT /api/documents/<path>` accepts an optional `expected_updated_at`. If the document has changed since then, it responds `409 conflict`, and the editor stops saving and offers to reload or overwrite. `updated_at` always increases on every update, so it works as a version.
 - **Alternatives:** Last write wins; real-time collaborative editing (much more infrastructure).
 
+## D-019: GitHub Flavored Markdown
+
+- **Context:** Notes often need tables, task lists, strikethrough, and bare URLs, which plain CommonMark does not have.
+- **Decision:** Supersedes the `gfm: false` of [D-016](#d-016-marked-as-the-markdown-parser): the lexer runs with `gfm: true`. The renderer still builds every node itself, so raw HTML stays text and URLs are still filtered; task checkboxes are `<input>` elements created by the renderer, and table alignment is a `data-align` attribute because the editor strips inline styles. The canonical style of [D-017](#d-017-wysiwyg-editing-with-canonical-markdown) adds `~~del~~`, tables with pipes on both ends, and `- [ ]` / `- [x]` items. Clicking a checkbox saves the document. Table cells hold one line of inline content. The toolbar inserts a table, and right-clicking a cell (or Shift+F10) opens a menu to insert, delete, and align rows and columns, or delete the table; Tab in the last cell adds a row.
+- **Alternatives:** Keeping CommonMark only; GFM rendering without editing support (edits would drop tables and checkboxes on save).
+
 ---
 
 ## Open questions

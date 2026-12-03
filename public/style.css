@@ -404,6 +404,59 @@ button {
   font-variant-numeric: tabular-nums;
 }
 
+/* Task items: the checkbox takes the place of the marker. */
+.doc li:has(> input[type="checkbox"]:first-child) {
+  position: relative;
+  list-style: none;
+}
+
+.doc li > input[type="checkbox"]:first-child {
+  position: absolute;
+  top: 0.42em;
+  left: -1.3em;
+  width: 0.82em;
+  height: 0.82em;
+  margin: 0;
+  font: inherit;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.doc del {
+  color: var(--muted);
+}
+
+.doc table {
+  display: block;
+  max-width: 100%;
+  margin: 1.3em 0;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 0.86em;
+  line-height: 1.45;
+}
+
+.doc :is(th, td) {
+  min-width: 3em;
+  padding: 0.4em 0.8em;
+  border: 1px solid var(--rule);
+  text-align: left;
+  vertical-align: top;
+}
+
+.doc th {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.doc :is(th, td)[data-align="center"] {
+  text-align: center;
+}
+
+.doc :is(th, td)[data-align="right"] {
+  text-align: right;
+}
+
 .doc blockquote {
   margin: 1.2em 0;
   padding: 0 0 0 1em;
@@ -579,6 +632,59 @@ button {
   margin: 6px 2px 0;
   color: var(--faint);
   font-size: 12px;
+}
+
+/* Right click on a table cell in the editor. */
+.table-menu {
+  position: absolute;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  min-width: 200px;
+  padding: 4px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--paper);
+  box-shadow: var(--shadow);
+  font-family: var(--ui);
+}
+
+.table-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 10px 0 28px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-2);
+  font: 13px var(--ui);
+  text-align: left;
+  cursor: pointer;
+}
+
+.table-menu-item:is(:hover, :focus-visible, :focus) {
+  background: var(--hover);
+  color: var(--ink);
+  outline: none;
+}
+
+.table-menu-item[aria-checked="true"] {
+  position: relative;
+  color: var(--accent);
+}
+
+.table-menu-item[aria-checked="true"]::before {
+  position: absolute;
+  left: 10px;
+  content: "✓";
+}
+
+.table-menu-separator {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--rule);
 }
 
 /* Shown on the empty page and on errors. */

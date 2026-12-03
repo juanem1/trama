@@ -62,19 +62,22 @@ export function createToolbar(toolbar, editor) {
     toolbar.hidden = state === null;
     if (state === null) return;
     const inCode = state.codeBlock;
+    // Table cells take inline formatting only.
+    const inTable = state.table;
     press("bold", state.bold, inCode);
     press("italic", state.italic, inCode);
     press("code", state.code, inCode);
     press("link", state.link, inCode);
-    press("ul", state.list === "ul", inCode);
-    press("ol", state.list === "ol", inCode);
-    press("quote", state.quote);
-    press("codeblock", inCode, state.inItem);
-    press("rule", false);
+    press("ul", state.list === "ul", inCode || inTable);
+    press("ol", state.list === "ol", inCode || inTable);
+    press("quote", state.quote, inTable);
+    press("codeblock", inCode, state.inItem || inTable);
+    press("table", false, inCode || inTable);
+    press("rule", false, inTable);
     press("undo", false, !state.canUndo);
     press("redo", false, !state.canRedo);
     select.value = state.block;
-    select.disabled = inCode || state.inItem;
+    select.disabled = inCode || state.inItem || inTable;
   }
 
   return { update };

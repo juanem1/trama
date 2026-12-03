@@ -1,5 +1,6 @@
 // Serializes the editor's DOM back to markdown in a canonical style:
-// ATX headings, `-` bullets, `**strong**`, `_em_`, fenced code with ```.
+// ATX headings, `-` bullets, `**strong**`, `_em_`, `~~del~~`, fenced code
+// with ```, GFM tables with pipes on both ends, and `- [ ]` task items.
 // It is the inverse of markdown.js: rendering the output must give back the
 // same document. Elements the renderer never produces (b, i, div, span…) are
 // mapped to their closest equivalent or unwrapped.
@@ -25,6 +26,10 @@ function inlineKind(node) {
     case "EM":
     case "I":
       return "em";
+    case "DEL":
+    case "S":
+    case "STRIKE":
+      return "del";
     case "CODE":
       return "code";
     case "A":
@@ -50,7 +55,7 @@ function escapeText(text, before, after, inLabel) {
     const char = text[i];
     const prev = i > 0 ? text[i - 1] : before;
     const next = i + 1 < text.length ? text[i + 1] : after;
-    if (char === "\\" || char === "*" || char === "`") {
+    if (char === "\\" || char === "*" || char === "`" || char === "~") {
       out += "\\" + char;
     } else if (char === "[" || char === "]") {
       // Brackets only matter as `[label](url)`, so `- [ ] task` stays readable.
@@ -112,7 +117,7 @@ function coalesce(nodes) {
       continue;
     }
     const last = groups[groups.length - 1];
-    if (last && (kind === "text" || kind === "strong" || kind === "em" || kind === "code") && last.kind === kind) {
+    if (last && (kind === "text" || kind === "strong" || kind === "em" || kind === "del" || kind === "code") && last.kind === kind) {
       last.nodes.push(node);
     } else {
       groups.push({ kind, nodes: [node] });
@@ -145,6 +150,11 @@ function serializeInline(nodes, out = { text: "" }, after = "", inLabel = false)
       case "strong": {
         const inner = serializeInline(childrenOf(group), { text: "" }, next, inLabel).text;
         out.text += wrap(inner, "**");
+        break;
+      }
+      case "del": {
+        const inner = serializeInline(childrenOf(group), { text: "" }, next, inLabel).text;
+        out.text += wrap(inner, "~~");
         break;
       }
       case "em": {
@@ -193,9 +203,12 @@ function serializeInline(nodes, out = { text: "" }, after = "", inLabel = false)
   return out;
 }
 
+/** A GFM table delimiter row, like `--- | :-:` or `|---|`: it would turn the line before it into a table. */
+const DELIMITER_ROW = /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
+
 /** Escapes what would start a block at the beginning of a line. */
 function escapeLineStart(line) {
-  if (/^(?:#{1,6}(?:[ \t]|$)|[-+](?:[ \t]|$)|-+[ \t]*$|=+[ \t]*$|~{3,}|>)/.test(line)) {
+  if (/^(?:#{1,6}(?:[ \t]|$)|[-+](?:[ \t]|$)|-+[ \t]*$|=+[ \t]*$|~{3,}|>)/.test(line) || DELIMITER_ROW.test(line)) {
     return "\\" + line;
   }
   return line.replace(/^(\d{1,9})([.)])/, "$1\\$2");
@@ -222,11 +235,16 @@ function inlineText(nodes) {
   return lines.join("\n");
 }
 
-function headingText(nodes) {
-  const text = inlineText(nodes)
+/** Inline content on a single line: line breaks become spaces. */
+function oneLine(nodes) {
+  return inlineText(nodes)
     .split("\n")
     .map((line) => (endsWithBreak(line) ? line.slice(0, -1).trimEnd() : line))
     .join(" ");
+}
+
+function headingText(nodes) {
+  const text = oneLine(nodes);
   // A closing sequence of `#` would be stripped by the parser.
   return text.endsWith("#") ? text.slice(0, -1) + "\\#" : text;
 }
@@ -268,6 +286,10 @@ function indent(text, first, rest) {
     .join("\n");
 }
 
+function isCheckbox(node) {
+  return node?.nodeName === "INPUT" && node.type === "checkbox";
+}
+
 function listBlock(list, marker) {
   const ordered = list.tagName === "OL";
   const start = Number(list.getAttribute("start") ?? 1);
@@ -289,10 +311,41 @@ function listBlock(list, marker) {
   const out = [];
   for (const nodes of items) {
     const prefix = ordered ? `${number++}${marker} ` : `${marker} `;
-    const body = blocksOf(nodes).join(loose ? "\n\n" : "\n");
+    const first = nodes.findIndex((node) => node.nodeType !== Node.TEXT_NODE || cleanText(node.data).trim() !== "");
+    const task = isCheckbox(nodes[first]) ? nodes.splice(first, 1)[0] : null;
+    let body = blocksOf(nodes).join(loose ? "\n\n" : "\n");
+    if (task) {
+      body = `[${task.checked ? "x" : " "}]${body === "" ? "" : " " + body}`;
+    } else if (/^\[[ xX]\](?:[ \t]|$)/.test(body)) {
+      // Text that starts like a checkbox would turn the item into a task.
+      body = "\\" + body;
+    }
     out.push(body === "" ? prefix.trimEnd() : indent(body, prefix, " ".repeat(prefix.length)));
   }
   return out.join(loose ? "\n\n" : "\n");
+}
+
+function tableCell(cell) {
+  // Pipes split cells, even inside code spans, where GFM unescapes `\|` too.
+  return cell ? oneLine([...cell.childNodes]).replace(/\|/g, "\\|") : "";
+}
+
+const DELIMITERS = { left: ":--", center: ":-:", right: "--:" };
+
+function tableBlock(table) {
+  const rows = [...table.querySelectorAll("tr")]
+    .filter((row) => row.closest("table") === table)
+    .map((row) => [...row.children].filter((cell) => cell.nodeName === "TH" || cell.nodeName === "TD"))
+    .filter((cells) => cells.length > 0);
+  if (rows.length === 0) return "";
+  const [head, ...body] = rows;
+  const line = (cells) => `| ${cells.join(" | ")} |`;
+  const fit = (cells) => Array.from({ length: head.length }, (_, i) => tableCell(cells[i]));
+  return [
+    line(fit(head)),
+    line(head.map((cell) => DELIMITERS[cell.dataset.align] ?? "---")),
+    ...body.map((cells) => line(fit(cells))),
+  ].join("\n");
 }
 
 function blockOf(node, alternate) {
@@ -319,6 +372,8 @@ function blockOf(node, alternate) {
       return listBlock(node, node.tagName === "UL" ? (alternate ? "*" : "-") : alternate ? ")" : ".");
     case "P":
       return inlineText([...node.childNodes]);
+    case "TABLE":
+      return tableBlock(node);
     default:
       return blocksOf([...node.childNodes]).join("\n\n");
   }
