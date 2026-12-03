@@ -2,6 +2,7 @@ import { closeMenu, isDialogOpen, openDialog, toggleMenu } from "./dialogs.js";
 import { createEditor } from "./editor.js";
 import { fileUrl, renderMarkdown } from "./markdown.js";
 import { serializeMarkdown } from "./serialize.js";
+import { openSettings } from "./settings.js";
 import { createToolbar } from "./toolbar.js";
 
 const DOC_PREFIX = "/d/";
@@ -18,6 +19,7 @@ const drawer = document.getElementById("drawer");
 const newDoc = document.getElementById("new-doc");
 const uploadButton = document.getElementById("upload");
 const signOut = document.getElementById("sign-out");
+const settingsButton = document.getElementById("settings");
 const fileInput = document.getElementById("file-input");
 const dropRoot = document.getElementById("drop-root");
 const drawerToggle = document.getElementById("drawer-toggle");
@@ -225,13 +227,72 @@ async function loadList() {
   return [...documents.map((item) => ({ ...item, kind: "doc" })), ...files.map((item) => ({ ...item, kind: "file" }))];
 }
 
-function compareByFolder(a, b) {
-  const folderA = folderOf(a.path);
-  const folderB = folderOf(b.path);
-  if (folderA !== folderB) {
-    return folderA < folderB ? -1 : 1;
-  }
+function byPath(a, b) {
   return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
+}
+
+/** Items grouped by folder, with each folder inside its parent: `{ path, items, folders }`. */
+function buildTree(items) {
+  const root = { path: "", items: [], folders: new Map() };
+  const folderNode = (path) => {
+    if (path === "") {
+      return root;
+    }
+    const parent = folderNode(folderOf(path));
+    if (!parent.folders.has(path)) {
+      parent.folders.set(path, { path, items: [], folders: new Map() });
+    }
+    return parent.folders.get(path);
+  };
+  for (const item of items) {
+    folderNode(folderOf(item.path)).items.push(item);
+  }
+  return root;
+}
+
+/** Folders shown open in the drawer. All start closed; the ones holding the open page are opened. */
+const openFolders = new Set();
+const CHEVRON = [["path", { d: "M10 7.5l4.5 4.5-4.5 4.5" }]];
+
+function itemRow(item) {
+  if (item.kind === "file") {
+    const name = baseName(item.path);
+    return el("div", { class: "row doc-row" }, [
+      el("a", { class: "doc-link file-link", href: docHref(item.path), "data-path": item.path, "data-kind": "file", title: item.path, draggable: "true" }, [
+        icon(fileIcon(item.content_type)),
+        el("span", { class: "file-name" }, [name]),
+      ]),
+      rowButton("file-menu", `Actions for ${name}`, MORE),
+    ]);
+  }
+  return el("div", { class: "row doc-row" }, [
+    el("a", { class: "doc-link", href: docHref(item.path), "data-path": item.path, "data-kind": "doc", title: item.path, draggable: "true" }, [item.title]),
+    rowButton("doc-menu", `Actions for ${item.title}`, MORE),
+  ]);
+}
+
+/** A folder and everything in it. The section is a drop target; its children hide when closed. */
+function folderSection(node, index) {
+  const folder = node.path;
+  const open = openFolders.has(folder);
+  const id = `folder-${index.next++}`;
+  const children = el("div", { class: "folder-children", id }, [
+    ...node.items.sort(byPath).map(itemRow),
+    ...[...node.folders.values()].sort(byPath).map((child) => folderSection(child, index)),
+  ]);
+  children.hidden = !open;
+  return el("section", { class: "group", "data-drop": folder, "aria-label": folder }, [
+    el("div", { class: "row folder-row", draggable: "true", "data-folder": folder }, [
+      el("button", { class: "folder-toggle", type: "button", "data-action": "toggle", "aria-expanded": String(open), "aria-controls": id, title: folder }, [
+        icon(CHEVRON),
+        el("span", { class: "folder" }, [baseName(folder)]),
+      ]),
+      rowButton("upload", `Upload files to ${folder}`, UPLOAD),
+      rowButton("new", `New document in ${folder}`, PLUS),
+      rowButton("folder-menu", `Actions for folder ${folder}`, MORE),
+    ]),
+    children,
+  ]);
 }
 
 function renderList(items) {
@@ -241,45 +302,34 @@ function renderList(items) {
     docList.append(el("p", { class: "drawer-note" }, ["Nothing here yet."]));
     return;
   }
-  // Root items first, then each folder under its own label. Each group is a drop target.
-  items.sort(compareByFolder);
-  let group = null;
-  for (const item of items) {
-    const folder = folderOf(item.path);
-    if (group === null || group.dataset.drop !== folder) {
-      group = el("section", { class: "group", "data-drop": folder });
-      if (folder !== "") {
-        group.setAttribute("aria-label", folder);
-        group.append(
-          el("div", { class: "row folder-row", draggable: "true", "data-folder": folder }, [
-            el("p", { class: "folder", title: folder }, [folder]),
-            rowButton("upload", `Upload files to ${folder}`, UPLOAD),
-            rowButton("new", `New document in ${folder}`, PLUS),
-            rowButton("folder-menu", `Actions for folder ${folder}`, MORE),
-          ]),
-        );
-      }
-      docList.append(group);
-    }
-    if (item.kind === "file") {
-      const name = baseName(item.path);
-      group.append(
-        el("div", { class: "row doc-row" }, [
-          el("a", { class: "doc-link file-link", href: docHref(item.path), "data-path": item.path, "data-kind": "file", title: item.path, draggable: "true" }, [
-            icon(fileIcon(item.content_type)),
-            el("span", { class: "file-name" }, [name]),
-          ]),
-          rowButton("file-menu", `Actions for ${name}`, MORE),
-        ]),
-      );
-      continue;
-    }
-    group.append(
-      el("div", { class: "row doc-row" }, [
-        el("a", { class: "doc-link", href: docHref(item.path), "data-path": item.path, "data-kind": "doc", title: item.path, draggable: "true" }, [item.title]),
-        rowButton("doc-menu", `Actions for ${item.title}`, MORE),
-      ]),
-    );
+  // Root items first, then each folder as a tree. Each group is a drop target.
+  const tree = buildTree(items);
+  if (tree.items.length > 0) {
+    docList.append(el("section", { class: "group", "data-drop": "" }, tree.items.sort(byPath).map(itemRow)));
+  }
+  const index = { next: 0 };
+  for (const node of [...tree.folders.values()].sort(byPath)) {
+    docList.append(folderSection(node, index));
+  }
+}
+
+function setFolderOpen(folder, open) {
+  if (open) {
+    openFolders.add(folder);
+  } else {
+    openFolders.delete(folder);
+  }
+  const row = [...docList.querySelectorAll(".folder-row")].find((candidate) => candidate.dataset.folder === folder);
+  if (row) {
+    row.querySelector(".folder-toggle").setAttribute("aria-expanded", String(open));
+    row.nextElementSibling.hidden = !open;
+  }
+}
+
+/** Opens `folder` and every folder it is in. */
+function revealFolder(folder) {
+  for (let path = folder; path !== ""; path = folderOf(path)) {
+    setFolderOpen(path, true);
   }
 }
 
@@ -293,6 +343,9 @@ async function refreshList() {
 }
 
 function markCurrent(path) {
+  if (path) {
+    revealFolder(folderOf(path));
+  }
   for (const link of docList.querySelectorAll(".doc-link")) {
     if (link.dataset.path === path) {
       link.setAttribute("aria-current", "page");
@@ -436,6 +489,8 @@ const editor = createEditor(article, {
   onDropFiles: (files, range) => addImages(files, range),
 });
 toolbar = createToolbar(document.getElementById("toolbar"), editor);
+
+settingsButton.addEventListener("click", openSettings);
 
 signOut.addEventListener("click", async () => {
   if (await leaveCurrent()) {
@@ -1035,6 +1090,7 @@ function uploadProblem(error) {
 
 /** Uploads files one at a time into `folder`. Resolves to the ones that were uploaded. */
 async function uploadFiles(files, folder) {
+  revealFolder(folder);
   const uploaded = [];
   const problems = [];
   for (const [index, file] of files.entries()) {
@@ -1180,7 +1236,10 @@ docList.addEventListener("click", (event) => {
   }
   const row = button.closest(".row");
   const { action } = button.dataset;
-  if (action === "new") {
+  if (action === "toggle") {
+    const { folder } = row.dataset;
+    setFolderOpen(folder, !openFolders.has(folder));
+  } else if (action === "new") {
     createDocument(row.dataset.folder);
   } else if (action === "upload") {
     const { folder } = row.dataset;
@@ -1324,6 +1383,7 @@ drawer.addEventListener("drop", async (event) => {
   if (to === null) {
     return;
   }
+  revealFolder(zone.dataset.drop);
   const move = { doc: moveDocumentTo, file: moveFileTo, folder: moveFolderTo }[kind];
   const problem = await move(path, to);
   if (problem) {

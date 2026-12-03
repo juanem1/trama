@@ -51,6 +51,26 @@ function setCaret(node, offset) {
   selection.addRange(range);
 }
 
+/** Merges the text nodes next to `text` into it, keeping the caret at `offset`. Returns the new offset. */
+function joinTextSiblings(text, offset) {
+  let merged = false;
+  while (text.previousSibling?.nodeType === Node.TEXT_NODE) {
+    const previous = text.previousSibling;
+    text.insertData(0, previous.data);
+    offset += previous.data.length;
+    previous.remove();
+    merged = true;
+  }
+  while (text.nextSibling?.nodeType === Node.TEXT_NODE) {
+    const next = text.nextSibling;
+    text.appendData(next.data);
+    next.remove();
+    merged = true;
+  }
+  if (merged) setCaret(text, offset);
+  return offset;
+}
+
 /**
  * Runs `change`, which may move the nodes around the selection, and puts the
  * selection back. A selection on `from` itself moves to `to`.
@@ -662,6 +682,7 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
 
   function load(fragment) {
     closePopover();
+    hideLinkChip();
     root.replaceChildren(fragment);
     root.contentEditable = "true";
     normalize();
@@ -672,6 +693,7 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
 
   function disable() {
     closePopover();
+    hideLinkChip();
     root.contentEditable = "false";
     root.removeAttribute("contenteditable");
     history.clear();
@@ -1173,6 +1195,47 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
 
   // --------------------------------------------------------- link popover
 
+  /** Under the link at the caret: its address and a button to open it, as links are edited on click. */
+  let chip = null;
+
+  function hideLinkChip() {
+    chip?.node.remove();
+    chip = null;
+  }
+
+  function updateLinkChip() {
+    const range = selectionRange();
+    const link = enabled() && range && !popover ? element(range.startContainer)?.closest("a[href]") : null;
+    if (!link || !root.contains(link)) {
+      hideLinkChip();
+      return;
+    }
+    if (chip?.link !== link) {
+      hideLinkChip();
+      const node = document.createElement("div");
+      node.className = "link-chip";
+      const address = document.createElement("span");
+      address.className = "link-chip-address";
+      const open = document.createElement("button");
+      open.type = "button";
+      open.className = "link-chip-open";
+      open.textContent = "Open";
+      open.title = `Open link (${MAC ? "⌘" : "Ctrl+"}click)`;
+      // Keep the caret in the editor.
+      node.addEventListener("mousedown", (event) => event.preventDefault());
+      open.addEventListener("click", () => onOpenLink(link));
+      node.append(address, open);
+      document.body.append(node);
+      chip = { node, link, address };
+    }
+    const href = link.getAttribute("href");
+    chip.address.textContent = href;
+    chip.address.title = href;
+    const rect = link.getBoundingClientRect();
+    chip.node.style.top = `${rect.bottom + window.scrollY + 6}px`;
+    chip.node.style.left = `${Math.max(8, Math.min(rect.left + window.scrollX, document.documentElement.clientWidth - chip.node.offsetWidth - 8))}px`;
+  }
+
   function closePopover(restore) {
     if (!popover) return;
     const { node, range } = popover;
@@ -1190,6 +1253,7 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
     const range = selectionRange();
     if (!range) return;
     closePopover();
+    hideLinkChip();
     const link = element(range.commonAncestorContainer)?.closest("a");
     const existing = link && root.contains(link) ? link : null;
 
@@ -1322,7 +1386,9 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
     const text = range.startContainer;
     const parent = text.parentElement;
     if (parent.closest("pre, code, a")) return false;
-    const before = text.data.slice(0, range.startOffset);
+    // Pasted text is a node of its own: join it with its neighbours so "[a](" + a pasted path + ")" matches.
+    const offset = joinTextSiblings(text, range.startOffset);
+    const before = text.data.slice(0, offset);
 
     for (const rule of INLINE_RULES) {
       const match = rule.pattern.exec(before);
@@ -1335,7 +1401,7 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
       node.textContent = match[1];
       if (href) node.setAttribute("href", href);
       // A zero-width space after the new element keeps the caret, and what is typed next, outside it.
-      const rest = document.createTextNode("\u200b" + text.data.slice(range.startOffset));
+      const rest = document.createTextNode("\u200b" + text.data.slice(offset));
       text.data = before.slice(0, match.index);
       text.after(node, rest);
       setCaret(rest, 1);
@@ -1828,6 +1894,7 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
 
   document.addEventListener("selectionchange", () => {
     if (popover && !popover.node.contains(document.activeElement)) closePopover();
+    updateLinkChip();
     const range = selectionRange();
     if (range) {
       lastRange = range.cloneRange();

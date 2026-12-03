@@ -89,7 +89,7 @@ dialog.addEventListener("close", () => {
 });
 
 export function isDialogOpen() {
-  return dialog.open;
+  return document.querySelector("dialog[open]") !== null;
 }
 
 // ------------------------------------------------------------------ menu

@@ -26,9 +26,37 @@
   --bar: 56px;
   --control: 36px;
   --drawer: 288px;
-  --measure: 640px;
+  --measure: 768px;
   --radius: 8px;
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+/* Reading size, from Settings. md is the default above. */
+:root[data-reading="sm"] {
+  --measure: 640px;
+}
+
+:root[data-reading="lg"] {
+  --measure: 1024px;
+}
+
+:root[data-reading="xl"] {
+  --measure: 1280px;
+}
+
+:root[data-reading="2xl"] {
+  --measure: 1536px;
+}
+
+:root[data-reading="full"] {
+  --measure: 100%;
+}
+
+@media (max-width: 640px) {
+  :root,
+  :root[data-reading] {
+    --measure: 100%;
+  }
 }
 
 * {
@@ -152,12 +180,16 @@ button {
 }
 
 .folder-row {
-  margin: 20px 0 6px;
   padding-right: 2px;
+  transition: background-color 120ms ease;
 }
 
-.group:first-child .folder-row {
-  margin-top: 8px;
+.folder-row:hover {
+  background: var(--hover);
+}
+
+.group[data-drop=""] {
+  margin-bottom: 10px;
 }
 
 .folder-row[draggable="true"] {
@@ -203,18 +235,50 @@ button {
   padding: 4px 10px 32px;
 }
 
-.folder {
+.folder-toggle {
+  display: flex;
   flex: 1;
+  align-items: center;
+  gap: 4px;
   min-width: 0;
-  margin: 0 0 0 10px;
+  padding: 7px 10px 7px 4px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--ink-2);
+  font: 500 14px/1.4 var(--ui);
+  text-align: left;
+  cursor: pointer;
+}
+
+.folder-toggle:hover {
+  color: var(--ink);
+}
+
+.folder-toggle svg {
+  flex: none;
   color: var(--faint);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  transition: transform 160ms var(--ease);
+}
+
+.folder-toggle[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+
+.folder {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Children line up with their folder's name, after the chevron. */
+.folder-children {
+  padding-left: 14px;
+}
+
+.folder-children[hidden] {
+  display: none;
 }
 
 .doc-row {
@@ -272,6 +336,9 @@ button {
 }
 
 .drawer-foot {
+  display: flex;
+  align-items: center;
+  gap: 2px;
   flex: none;
   padding: 8px 10px;
   border-top: 1px solid var(--rule);
@@ -279,9 +346,10 @@ button {
 
 .sign-out {
   display: flex;
+  flex: 1;
   align-items: center;
   gap: 8px;
-  width: 100%;
+  min-width: 0;
   padding: 7px 10px;
   border: 0;
   border-radius: var(--radius);
@@ -899,6 +967,48 @@ button {
   font-size: 12px;
 }
 
+.link-chip {
+  position: absolute;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 360px;
+  padding: 4px 4px 4px 10px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--paper);
+  box-shadow: var(--shadow);
+  font: 13px var(--ui);
+}
+
+.link-chip-address {
+  flex: 1;
+  min-width: 0;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.link-chip-open {
+  flex: none;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.link-chip-open:hover {
+  background: var(--press);
+}
+
 /* Right click on a table cell in the editor, and the drawer's action menus. */
 .table-menu,
 .menu {
@@ -1049,6 +1159,75 @@ button {
 
 .text-button.strong.danger {
   background: var(--danger);
+}
+
+.setting {
+  margin: 12px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.setting-label {
+  padding: 0;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.setting-hint {
+  margin: 2px 0 10px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+/* A row of radio buttons that reads as one control. */
+.segmented {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius);
+  background: var(--paper-2);
+}
+
+.segmented label {
+  position: relative;
+}
+
+.segmented input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.segmented span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  border-radius: 6px;
+  color: var(--muted);
+  font: 500 13px var(--ui);
+  transition: background-color 120ms ease, color 120ms ease;
+  pointer-events: none;
+}
+
+.segmented input:hover + span {
+  color: var(--ink);
+}
+
+.segmented input:checked + span {
+  background: var(--paper);
+  box-shadow: 0 1px 2px rgba(30, 29, 26, 0.12);
+  color: var(--ink);
+}
+
+.segmented input:focus-visible + span {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .text-button.strong.danger:hover {
