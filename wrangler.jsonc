@@ -23,7 +23,7 @@
     {
       // Private bucket for uploaded files. Never enable public access or an r2.dev URL.
       "binding": "FILES",
-      "bucket_name": "trama-files"
+      "bucket_name": "trama"
     }
   ],
   "d1_databases": [

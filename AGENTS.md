@@ -61,5 +61,5 @@ docs/         Documentation
 | `bun run vendor` | Copy `marked` into `public/vendor/` after installing or upgrading it. |
 | `bun run types` | Regenerate `worker-configuration.d.ts` after changing `wrangler.jsonc`. |
 | `bun run db:migrate:local` | Apply D1 migrations to the local database. |
-| `bun run db:migrate:remote` | Apply D1 migrations to the remote database. |
-| `bun run deploy` | Deploy the Worker. |
+| `bun run db:migrate:remote` | Apply D1 migrations to the remote database, using `wrangler.local.jsonc` (see [deployment.md](docs/deployment.md)). |
+| `bun run deploy` | Deploy the Worker, using `wrangler.local.jsonc`. |

@@ -34,6 +34,7 @@ All documentation lives in [`docs/`](docs/):
 | [Architecture](docs/architecture.md) | Components, routes, request flows, runtime vs tooling, and repository layout. |
 | [Data model](docs/data-model.md) | D1 schema (documents, FTS5, files, tokens) and R2 layout. |
 | [Security](docs/security.md) | Threat model, Cloudflare Access, MCP tokens, content safety, and headers. |
+| [Deployment](docs/deployment.md) | Cloudflare setup and steps for the first deployment. |
 | [MCP server](docs/mcp.md) | Transport, authentication, and the tool catalog for agents. |
 | [Decision log](docs/decisions.md) | Why things are the way they are, plus open questions. |
 
@@ -41,7 +42,7 @@ Contributors and coding agents should also read [AGENTS.md](AGENTS.md).
 
 ## Quick start
 
-Coming soon. Setup, local development, and deployment guides will be added to `docs/` once the code exists.
+See the [first deployment guide](docs/deployment.md) to set up Cloudflare and deploy the workspace.
 
 ## License
 
