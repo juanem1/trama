@@ -2,6 +2,8 @@
 
 A tiny, self-hosted, open-source workspace for markdown notes and files, with access for AI agents over MCP. It runs entirely on Cloudflare and is private by default.
 
+![Trama's Markdown editor showing a sample note, folders, and a tide chart file in the sidebar](docs/images/trama.webp)
+
 > **Status:** pre-alpha. The documentation describes the intended design. Only the documents and files JSON API (`/api/documents`, `/api/files`, `/api/folders`, `/api/search`) and a UI to list, read, edit in place, create, move, rename, and delete documents and files are implemented so far.
 
 ## Features
