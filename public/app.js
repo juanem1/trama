@@ -24,6 +24,9 @@ const scrim = document.getElementById("scrim");
 const docList = document.getElementById("doc-list");
 const article = document.getElementById("doc");
 const details = document.getElementById("details");
+const barPath = document.getElementById("bar-path");
+const modeSwitch = document.getElementById("mode-switch");
+const raw = document.getElementById("raw");
 const statusText = document.getElementById("status-text");
 const statusRetry = document.getElementById("status-retry");
 const conflict = document.getElementById("conflict");
@@ -38,6 +41,8 @@ let viewing = null;
 let saveTimer = null;
 let saveQueue = Promise.resolve();
 let saving = 0;
+/** Whether the open document is shown as markdown source instead of in the editor. */
+let rawMode = false;
 
 class ApiError extends Error {
   constructor(status, message) {
@@ -104,6 +109,16 @@ function formatDate(timestamp) {
 function folderOf(path) {
   const slash = path.lastIndexOf("/");
   return slash === -1 ? "" : path.slice(0, slash);
+}
+
+/** How a path is shown in the bar. */
+function displayPath(path) {
+  return `/${path}`;
+}
+
+/** Shows `path` in the bar, or nothing for "". */
+function setPath(path) {
+  barPath.textContent = path ? displayPath(path) : "";
 }
 
 function baseName(path) {
@@ -306,12 +321,18 @@ function showConflict(visible) {
   conflict.hidden = !visible;
 }
 
+/** The markdown of the open document as it is on screen. */
+function currentMarkdown() {
+  return rawMode ? raw.value : serializeMarkdown(article);
+}
+
 function hasUnsavedChanges() {
-  return current !== null && (saveTimer !== null || saving > 0 || serializeMarkdown(article) !== current.saved);
+  return current !== null && (saveTimer !== null || saving > 0 || currentMarkdown() !== current.saved);
 }
 
 function setDetails(path, updatedAt) {
-  details.textContent = `${folderOf(path) || path} · Updated ${formatDate(updatedAt)}`;
+  setPath(path);
+  details.textContent = `Updated ${formatDate(updatedAt)}`;
 }
 
 function updateTitle(meta) {
@@ -330,7 +351,7 @@ async function persist(overwrite) {
   if (!session || (session.conflict && !overwrite)) {
     return;
   }
-  const content = serializeMarkdown(article);
+  const content = currentMarkdown();
   if (content === session.saved && !overwrite) {
     setStatus(session.saved === session.loaded ? "idle" : "saved");
     return;
@@ -341,6 +362,7 @@ async function persist(overwrite) {
     const body = overwrite ? { content } : { content, expected_updated_at: session.updatedAt };
     const meta = await api(`/api/documents/${encodePath(session.path)}`, { method: "PUT", body });
     session.saved = content;
+    session.source = content;
     session.updatedAt = meta.updated_at;
     session.conflict = false;
     if (session === current) {
@@ -389,7 +411,7 @@ async function leaveCurrent() {
   if (!current) {
     return true;
   }
-  if (saveTimer !== null || saving > 0 || serializeMarkdown(article) !== current.saved) {
+  if (saveTimer !== null || saving > 0 || currentMarkdown() !== current.saved) {
     await save();
   }
   return !hasUnsavedChanges() || window.confirm("Your latest changes have not been saved. Leave this document anyway?");
@@ -437,6 +459,95 @@ document.addEventListener("visibilitychange", () => {
   }
 });
 
+// ------------------------------------------------------------ raw markdown
+
+/** Grows the source view to fit its text, so the page scrolls instead of the textarea. */
+function fitRaw() {
+  const { scrollY } = window;
+  raw.style.height = "auto";
+  raw.style.height = `${raw.scrollHeight}px`;
+  window.scrollTo(0, scrollY);
+}
+
+function showMode() {
+  article.hidden = rawMode;
+  raw.hidden = !rawMode;
+  for (const button of modeSwitch.querySelectorAll("[data-mode]")) {
+    button.setAttribute("aria-pressed", String((button.dataset.mode === "raw") === rawMode));
+  }
+}
+
+/** Switches the open document between the editor ("edit") and its markdown source ("raw"). */
+async function setMode(mode) {
+  const session = current;
+  if (!session || (mode === "raw") === rawMode) {
+    return;
+  }
+  if (mode === "raw") {
+    const markdown = serializeMarkdown(article);
+    // Without unsaved edits, show the source exactly as stored, not in the editor's canonical style.
+    if (markdown === session.saved) {
+      raw.value = session.source;
+      session.saved = session.source;
+    } else {
+      raw.value = markdown;
+    }
+    editor.disable();
+    rawMode = true;
+    showMode();
+    fitRaw();
+    raw.focus();
+    raw.setSelectionRange(0, 0);
+    return;
+  }
+  if (hasUnsavedChanges()) {
+    await save();
+  }
+  if (session !== current || !rawMode) {
+    return;
+  }
+  const markdown = raw.value;
+  rawMode = false;
+  editor.load(renderMarkdown(markdown));
+  showMode();
+  // Like opening a document, going back to the editor never rewrites saved source.
+  if (session.saved === markdown) {
+    session.saved = serializeMarkdown(article);
+  }
+}
+
+function resetMode() {
+  rawMode = false;
+  raw.value = "";
+  modeSwitch.hidden = true;
+  showMode();
+}
+
+modeSwitch.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-mode]");
+  if (button) {
+    setMode(button.dataset.mode);
+  }
+});
+
+raw.addEventListener("input", () => {
+  fitRaw();
+  scheduleSave();
+});
+
+raw.addEventListener("keydown", (event) => {
+  if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "s") {
+    event.preventDefault();
+    save();
+  }
+});
+
+window.addEventListener("resize", () => {
+  if (rawMode) {
+    fitRaw();
+  }
+});
+
 // ------------------------------------------------------------------ page
 
 function closeDocument() {
@@ -445,6 +556,7 @@ function closeDocument() {
   clearTimeout(saveTimer);
   saveTimer = null;
   editor.disable();
+  resetMode();
   showConflict(false);
   setStatus("idle");
   article.removeAttribute("aria-label");
@@ -460,7 +572,8 @@ async function loadDocument(path) {
   const loading = ++navigation;
   closeDocument();
   article.setAttribute("aria-busy", "true");
-  details.textContent = path;
+  setPath(path);
+  details.textContent = "";
   try {
     const doc = await api(`/api/documents/${encodePath(path)}`);
     if (loading !== navigation) {
@@ -470,7 +583,8 @@ async function loadDocument(path) {
     editor.load(renderMarkdown(doc.content));
     // Compare against the editor's own serialization, so opening a document never rewrites it.
     const loaded = serializeMarkdown(article);
-    current = { path: doc.path, updatedAt: doc.updated_at, saved: loaded, loaded, conflict: false };
+    current = { path: doc.path, updatedAt: doc.updated_at, saved: loaded, loaded, source: doc.content, conflict: false };
+    modeSwitch.hidden = false;
     updateTitle(doc);
     window.scrollTo(0, 0);
   } catch (error) {
@@ -518,7 +632,8 @@ function showFile(file) {
   const image = IMAGE_TYPES.includes(file.content_type);
   viewing = file.path;
   document.title = `${name} · Trama`;
-  details.textContent = `${folderOf(file.path) || name} · Uploaded ${formatDate(file.created_at)}`;
+  setPath(file.path);
+  details.textContent = `Uploaded ${formatDate(file.created_at)}`;
   article.removeAttribute("aria-live");
   article.setAttribute("aria-label", name);
 
@@ -557,7 +672,8 @@ async function loadFile(path) {
   const loading = ++navigation;
   closeDocument();
   article.setAttribute("aria-busy", "true");
-  details.textContent = path;
+  setPath(path);
+  details.textContent = "";
   try {
     const file = await api(`/api/files/${encodePath(path)}`);
     if (loading === navigation) {
@@ -590,6 +706,7 @@ function route() {
   if (path === "") {
     navigation++;
     document.title = "Trama";
+    setPath("");
     details.textContent = "";
     showNotice("Trama", "Choose a document to start reading.");
     return;
@@ -597,6 +714,7 @@ function route() {
   if (path === null) {
     navigation++;
     document.title = "Not found · Trama";
+    setPath("");
     details.textContent = "";
     showNotice("Not found", "This page does not exist.");
     return;
@@ -1042,6 +1160,11 @@ function download(path) {
   link.remove();
 }
 
+/** Copies the path that links to `path` from a document: `/d/…` for documents, `/files/…` for files. */
+function copyPath(path) {
+  navigator.clipboard.writeText(isDocPath(path) ? docHref(path) : fileUrl(path)).catch((error) => console.error(error));
+}
+
 docList.addEventListener("click", (event) => {
   const button = event.target.closest("button[data-action]");
   if (!button) {
@@ -1062,12 +1185,14 @@ docList.addEventListener("click", (event) => {
     const { path } = link.dataset;
     const title = link.textContent;
     toggleMenu(button, title, [
+      { label: "Copy path", run: () => copyPath(path) },
       { label: "Move or rename…", run: () => promptMoveDocument(path) },
       { label: "Delete…", danger: true, run: () => promptDelete(path, title) },
     ]);
   } else if (action === "file-menu") {
     const { path } = row.querySelector(".doc-link").dataset;
     toggleMenu(button, baseName(path), [
+      { label: "Copy path", run: () => copyPath(path) },
       { label: "Download", run: () => download(path) },
       { label: "Move or rename…", run: () => promptMoveFile(path) },
       { label: "Delete…", danger: true, run: () => promptDeleteFile(path) },

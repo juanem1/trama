@@ -125,6 +125,12 @@ Format: **Context → Decision → Alternatives considered.**
 - **Decision:** Supersedes [D-009](#d-009-images-in-a-private-r2-bucket-standalone). Any file up to 10 MB can be uploaded to a path such as `photos/beach.png`, in the same implicit folders as documents ([D-008](#d-008-folder-like-paths-no-history-in-v1)). Metadata lives in a D1 `files` table and the bytes in the private R2 bucket under a random key, so moving or renaming touches only D1. `POST /api/folders/move` moves documents and files together, atomically. Uploads send the raw bytes with the path in the query string (`POST /api/files?path=`), and a taken name gets a ` (2)` suffix in the UI. Uploading a `.md` file imports it as a document. Types come from magic bytes ([security.md](security.md#file-uploads)): only raster images and PDFs are shown inline, and only images can be embedded in documents, by path (`![alt](/files/<path>)`). Moving, renaming, or deleting a file does not rewrite those references. In the UI, files appear in the drawer with documents and can be uploaded from the header, from a folder, or by dropping them on a folder; they have a menu to download, move, rename, or delete them, and `/d/<path>` shows a file's page. In the editor, the toolbar's image button and dropping image files upload them to the document's folder and insert them at the caret.
 - **Alternatives:** Images by id, outside folders (D-009: cannot browse files like a drive); referencing by id (survives moves, but markdown is unreadable); multipart uploads (more parsing for the same result).
 
+## D-022: Markdown source view
+
+- **Context:** Some edits are easier in markdown, and the editor's canonical style ([D-017](#d-017-wysiwyg-editing-with-canonical-markdown)) hides the stored syntax.
+- **Decision:** A switch in the header, shown only for documents, toggles between the editor (the default on every open) and a textarea with the markdown source. Without unsaved edits it shows the source exactly as stored. Edits there are saved verbatim, with the same autosave and conflict handling; switching back renders the source in the editor without writing it, so the canonical rewrite only happens on the next edit in the editor.
+- **Alternatives:** A read-only source view; a hybrid view that shows the source of the block being edited.
+
 ---
 
 ## Open questions

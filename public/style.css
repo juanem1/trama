@@ -344,9 +344,60 @@ button {
   visibility: hidden;
 }
 
-.bar-details {
+.mode-switch {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius);
+  background: var(--paper-2);
+}
+
+.mode-switch[hidden] {
+  display: none;
+}
+
+.mode-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--faint);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.mode-button:hover {
+  color: var(--ink);
+}
+
+.mode-button[aria-pressed="true"] {
+  border-color: var(--rule);
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(30, 29, 26, 0.06);
+}
+
+.bar-path {
+  flex: 1;
   min-width: 0;
-  margin: 0 0 0 auto;
+  margin: 0;
+  padding: 0 4px;
+  color: var(--faint);
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bar-details {
+  flex: none;
+  margin: 0;
   padding: 0 8px;
   color: var(--faint);
   font-size: 13px;
@@ -442,6 +493,30 @@ button {
   line-height: 1.62;
   overflow-wrap: break-word;
   text-wrap: pretty;
+}
+
+.raw {
+  display: block;
+  box-sizing: border-box;
+  width: min(100% - 48px, var(--measure));
+  min-height: 60vh;
+  margin: 0 auto;
+  padding: clamp(24px, 7vh, 72px) 0 128px;
+  border: 0;
+  outline: none;
+  resize: none;
+  overflow: hidden;
+  background: transparent;
+  color: var(--ink-2);
+  caret-color: var(--accent);
+  font-family: var(--mono);
+  font-size: 15px;
+  line-height: 1.6;
+  tab-size: 2;
+}
+
+.raw[hidden] {
+  display: none;
 }
 
 .doc > :first-child {
@@ -1015,6 +1090,10 @@ button {
 
   .doc h1 {
     font-size: 1.9em;
+  }
+
+  .raw {
+    width: min(100% - 32px, var(--measure));
   }
 }
 
