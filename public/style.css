@@ -106,6 +106,11 @@ button {
   padding: 0 12px 0 20px;
 }
 
+.drawer-actions {
+  display: flex;
+  gap: 2px;
+}
+
 /* Shown over the head while dragging, to move an item out of its folder. */
 .drop-root {
   position: absolute;
@@ -247,6 +252,23 @@ button {
 .doc-link[aria-current="page"] {
   color: var(--ink);
   font-weight: 500;
+}
+
+.file-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.file-link svg {
+  flex: none;
+  color: var(--faint);
+}
+
+.file-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .drawer-note {
@@ -609,6 +631,45 @@ button {
   border-radius: var(--radius);
 }
 
+/* A file shown on its own page: name, details, preview, and actions. */
+.file-view .file-title {
+  margin-bottom: 0.2em;
+  overflow-wrap: anywhere;
+}
+
+.file-meta {
+  margin: 0;
+  color: var(--faint);
+  font-family: var(--ui);
+  font-size: 14px;
+}
+
+.doc .file-preview {
+  margin: 28px 0 0;
+  background: var(--paper-2);
+}
+
+.file-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 28px;
+  font-family: var(--ui);
+}
+
+.doc .file-actions a {
+  text-decoration: none;
+}
+
+.file-actions .text-button {
+  padding: 7px 14px;
+  font-size: 14px;
+}
+
+.file-actions .text-button:not(.strong) {
+  box-shadow: inset 0 0 0 1px var(--rule);
+}
+
 /* Formatting toolbar, floating at the bottom of the page. */
 .toolbar {
   position: fixed;
@@ -834,6 +895,7 @@ button {
   font-size: 14px;
   line-height: 1.5;
   overflow-wrap: anywhere;
+  white-space: pre-line;
 }
 
 .dialog-message[hidden],

@@ -1,10 +1,14 @@
 import { handleApi } from "./api/documents";
+import { handleFileContent } from "./api/files";
 import { HttpError, errorResponse, withSecurityHeaders } from "./http";
 
 async function route(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
     return handleApi(request, env, url);
+  }
+  if (url.pathname.startsWith("/files/")) {
+    return handleFileContent(request, env, url);
   }
   throw new HttpError(404, "not_found", "Not found");
 }

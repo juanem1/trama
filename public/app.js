@@ -1,6 +1,6 @@
 import { closeMenu, isDialogOpen, openDialog, toggleMenu } from "./dialogs.js";
 import { createEditor } from "./editor.js";
-import { renderMarkdown } from "./markdown.js";
+import { fileUrl, renderMarkdown } from "./markdown.js";
 import { serializeMarkdown } from "./serialize.js";
 import { createToolbar } from "./toolbar.js";
 
@@ -8,10 +8,17 @@ const DOC_PREFIX = "/d/";
 const WIDE = window.matchMedia("(min-width: 960px)");
 const MAX_LIST_PAGES = 50;
 const SAVE_DELAY = 1000;
+const MAX_FILE_BYTES = 10 * 1024 * 1024;
+const MAX_DOCUMENT_BYTES = 1024 * 1024;
+// The raster types documents can show. The server decides by content, not by this list.
+const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"];
 
 const app = document.getElementById("app");
 const drawer = document.getElementById("drawer");
 const newDoc = document.getElementById("new-doc");
+const uploadButton = document.getElementById("upload");
+const fileInput = document.getElementById("file-input");
+const dropRoot = document.getElementById("drop-root");
 const drawerToggle = document.getElementById("drawer-toggle");
 const scrim = document.getElementById("scrim");
 const docList = document.getElementById("doc-list");
@@ -26,6 +33,8 @@ const conflictOverwrite = document.getElementById("conflict-overwrite");
 let navigation = 0;
 /** The open document: its path, the version it was loaded or saved at, and the markdown last saved. */
 let current = null;
+/** The path of the file shown, when the page shows a file instead of a document. */
+let viewing = null;
 let saveTimer = null;
 let saveQueue = Promise.resolve();
 let saving = 0;
@@ -58,15 +67,18 @@ function currentPath() {
   }
 }
 
-async function api(url, { method = "GET", body } = {}) {
+/** Sends `body` as JSON, or `raw` (a File or Blob) as the request body as-is. */
+async function api(url, { method = "GET", body, raw } = {}) {
   const headers = { Accept: "application/json" };
   if (body !== undefined) {
     headers["Content-Type"] = "application/json";
+  } else if (raw !== undefined) {
+    headers["Content-Type"] = "application/octet-stream";
   }
   const response = await fetch(url, {
     method,
     headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: body === undefined ? raw : JSON.stringify(body),
     credentials: "same-origin",
   });
   if (!response.ok) {
@@ -102,9 +114,32 @@ function joinPath(folder, name) {
   return folder === "" ? name : `${folder}/${name}`;
 }
 
+function isDocPath(path) {
+  return path.endsWith(".md");
+}
+
+function formatSize(bytes) {
+  if (bytes < 1024) {
+    return `${bytes} B`;
+  }
+  const kb = bytes / 1024;
+  return kb < 1024 ? `${Math.round(kb)} KB` : `${(kb / 1024).toFixed(1)} MB`;
+}
+
 const SVG = "http://www.w3.org/2000/svg";
 const PLUS = [["path", { d: "M12 6v12" }], ["path", { d: "M6 12h12" }]];
 const MORE = [6, 12, 18].map((cx) => ["circle", { cx, cy: 12, r: 1.1, fill: "currentColor" }]);
+const UPLOAD = [["path", { d: "M12 15V6" }], ["path", { d: "M8.5 9.5L12 6l3.5 3.5" }], ["path", { d: "M6 14.5v2.5a1.5 1.5 0 0 0 1.5 1.5h9a1.5 1.5 0 0 0 1.5-1.5v-2.5" }]];
+const FILE_ICON = [["path", { d: "M14 3.5H7.5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V8z" }], ["path", { d: "M14 3.5V8h4.5" }]];
+const IMAGE_ICON = [["rect", { x: 4, y: 5, width: 16, height: 14, rx: 2 }], ["circle", { cx: 9, cy: 10, r: 1.25 }], ["path", { d: "M20 15l-4.5-4.5L7 19" }]];
+const PDF_ICON = [...FILE_ICON, ["path", { d: "M9 13h6" }], ["path", { d: "M9 16.5h4" }]];
+
+function fileIcon(contentType) {
+  if (IMAGE_TYPES.includes(contentType)) {
+    return IMAGE_ICON;
+  }
+  return contentType === "application/pdf" ? PDF_ICON : FILE_ICON;
+}
 
 function icon(shapes) {
   const svg = document.createElementNS(SVG, "svg");
@@ -150,7 +185,7 @@ function errorMessage(error) {
   return "Could not load documents.";
 }
 
-async function loadList() {
+async function loadPages(url) {
   const items = [];
   let cursor = null;
   for (let page = 0; page < MAX_LIST_PAGES; page++) {
@@ -158,7 +193,7 @@ async function loadList() {
     if (cursor) {
       params.set("cursor", cursor);
     }
-    const body = await api(`/api/documents?${params}`);
+    const body = await api(`${url}?${params}`);
     items.push(...body.items);
     cursor = body.next_cursor;
     if (!cursor) {
@@ -166,6 +201,12 @@ async function loadList() {
     }
   }
   return items;
+}
+
+/** Documents and files, together: they share folders. */
+async function loadList() {
+  const [documents, files] = await Promise.all([loadPages("/api/documents"), loadPages("/api/files")]);
+  return [...documents.map((item) => ({ ...item, kind: "doc" })), ...files.map((item) => ({ ...item, kind: "file" }))];
 }
 
 function compareByFolder(a, b) {
@@ -181,10 +222,10 @@ function renderList(items) {
   closeMenu();
   docList.replaceChildren();
   if (items.length === 0) {
-    docList.append(el("p", { class: "drawer-note" }, ["No documents yet."]));
+    docList.append(el("p", { class: "drawer-note" }, ["Nothing here yet."]));
     return;
   }
-  // Root documents first, then each folder under its own label. Each group is a drop target.
+  // Root items first, then each folder under its own label. Each group is a drop target.
   items.sort(compareByFolder);
   let group = null;
   for (const item of items) {
@@ -196,6 +237,7 @@ function renderList(items) {
         group.append(
           el("div", { class: "row folder-row", draggable: "true", "data-folder": folder }, [
             el("p", { class: "folder", title: folder }, [folder]),
+            rowButton("upload", `Upload files to ${folder}`, UPLOAD),
             rowButton("new", `New document in ${folder}`, PLUS),
             rowButton("folder-menu", `Actions for folder ${folder}`, MORE),
           ]),
@@ -203,9 +245,22 @@ function renderList(items) {
       }
       docList.append(group);
     }
+    if (item.kind === "file") {
+      const name = baseName(item.path);
+      group.append(
+        el("div", { class: "row doc-row" }, [
+          el("a", { class: "doc-link file-link", href: docHref(item.path), "data-path": item.path, "data-kind": "file", title: item.path, draggable: "true" }, [
+            icon(fileIcon(item.content_type)),
+            el("span", { class: "file-name" }, [name]),
+          ]),
+          rowButton("file-menu", `Actions for ${name}`, MORE),
+        ]),
+      );
+      continue;
+    }
     group.append(
       el("div", { class: "row doc-row" }, [
-        el("a", { class: "doc-link", href: docHref(item.path), "data-path": item.path, title: item.path, draggable: "true" }, [item.title]),
+        el("a", { class: "doc-link", href: docHref(item.path), "data-path": item.path, "data-kind": "doc", title: item.path, draggable: "true" }, [item.title]),
         rowButton("doc-menu", `Actions for ${item.title}`, MORE),
       ]),
     );
@@ -354,6 +409,8 @@ const editor = createEditor(article, {
   onSave: () => save(),
   onOpenLink: openLink,
   onState: () => toolbar?.update(),
+  onPickImages: (range) => pickFiles(IMAGE_TYPES.join(","), (files) => addImages(files, range)),
+  onDropFiles: (files, range) => addImages(files, range),
 });
 toolbar = createToolbar(document.getElementById("toolbar"), editor);
 
@@ -384,6 +441,7 @@ document.addEventListener("visibilitychange", () => {
 
 function closeDocument() {
   current = null;
+  viewing = null;
   clearTimeout(saveTimer);
   saveTimer = null;
   editor.disable();
@@ -435,6 +493,96 @@ async function loadDocument(path) {
   }
 }
 
+function fileKind(contentType) {
+  if (IMAGE_TYPES.includes(contentType)) {
+    return `${contentType.slice("image/".length).toUpperCase()} image`;
+  }
+  return contentType === "application/pdf" ? "PDF" : "File";
+}
+
+/** A markdown image for a file: the name without its extension as the alt text. */
+function imageMarkdown(path) {
+  const name = baseName(path);
+  const dot = name.lastIndexOf(".");
+  const alt = (dot > 0 ? name.slice(0, dot) : name).replace(/[\\[\]]/g, (char) => "\\" + char);
+  return `![${alt}](${fileUrl(path).replace(/[()]/g, (char) => "\\" + char)})`;
+}
+
+function textButton(label, attributes = {}) {
+  return el("button", { class: "text-button", type: "button", ...attributes }, [label]);
+}
+
+function showFile(file) {
+  const name = baseName(file.path);
+  const url = fileUrl(file.path);
+  const image = IMAGE_TYPES.includes(file.content_type);
+  viewing = file.path;
+  document.title = `${name} · Trama`;
+  details.textContent = `${folderOf(file.path) || name} · Uploaded ${formatDate(file.created_at)}`;
+  article.removeAttribute("aria-live");
+  article.setAttribute("aria-label", name);
+
+  const actions = el("div", { class: "file-actions" }, [
+    el("a", { class: "text-button strong", href: url, download: name }, ["Download"]),
+  ]);
+  if (file.content_type === "application/pdf") {
+    actions.append(el("a", { class: "text-button", href: url, target: "_blank", rel: "noopener" }, ["Open"]));
+  }
+  if (image) {
+    const copy = textButton("Copy markdown");
+    copy.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(imageMarkdown(file.path));
+        copy.textContent = "Copied";
+      } catch {
+        copy.textContent = "Could not copy";
+      }
+      setTimeout(() => (copy.textContent = "Copy markdown"), 1500);
+    });
+    actions.append(copy);
+  }
+
+  const preview = image ? [el("img", { class: "file-preview", src: url, alt: name })] : [];
+  article.replaceChildren(
+    el("div", { class: "file-view" }, [
+      el("h1", { class: "file-title" }, [name]),
+      el("p", { class: "file-meta" }, [`${fileKind(file.content_type)} · ${formatSize(file.size)} · Uploaded by ${file.created_by}`]),
+      ...preview,
+      actions,
+    ]),
+  );
+}
+
+async function loadFile(path) {
+  const loading = ++navigation;
+  closeDocument();
+  article.setAttribute("aria-busy", "true");
+  details.textContent = path;
+  try {
+    const file = await api(`/api/files/${encodePath(path)}`);
+    if (loading === navigation) {
+      showFile(file);
+    }
+  } catch (error) {
+    if (loading !== navigation) {
+      return;
+    }
+    if (error instanceof ApiError && error.status === 404) {
+      document.title = "Not found · Trama";
+      showNotice("Not found", "There is no file at this path.");
+    } else if (error instanceof ApiError && error.status === 401) {
+      showNotice("Signed out", errorMessage(error));
+    } else {
+      console.error(error);
+      showNotice("Something went wrong", "The file could not be loaded.");
+    }
+  } finally {
+    if (loading === navigation) {
+      article.removeAttribute("aria-busy");
+    }
+  }
+}
+
 function route() {
   const path = currentPath();
   markCurrent(path);
@@ -453,7 +601,7 @@ function route() {
     showNotice("Not found", "This page does not exist.");
     return;
   }
-  return loadDocument(path);
+  return isDocPath(path) ? loadDocument(path) : loadFile(path);
 }
 
 async function navigate(href) {
@@ -611,6 +759,9 @@ async function moveFolderTo(from, to) {
     current.path = joinPath(to, current.path.slice(from.length + 1));
     window.history.replaceState(null, "", docHref(current.path));
     setDetails(current.path, current.updatedAt);
+  } else if (viewing && inside(viewing)) {
+    window.history.replaceState(null, "", docHref(joinPath(to, viewing.slice(from.length + 1))));
+    route();
   }
   await refreshList();
 }
@@ -636,7 +787,7 @@ function promptMoveDocument(path) {
 function promptMoveFolder(folder) {
   openDialog({
     heading: "Move or rename folder",
-    text: "Every document in it moves too. Use / to put it in another folder.",
+    text: "Everything in it moves too. Use / to put it in another folder.",
     value: folder,
     selection: [folder.length - baseName(folder).length, folder.length],
     confirmLabel: "Move",
@@ -676,6 +827,220 @@ function promptDelete(path, title) {
 }
 
 newDoc.addEventListener("click", () => createDocument(""));
+uploadButton.addEventListener("click", () => pickFiles("", (files) => uploadFiles(files, "")));
+
+// ----------------------------------------------------------------- files
+
+class UploadError extends Error {}
+
+let onPick = null;
+
+/** Opens the system file picker. `accept` limits the types it offers. */
+function pickFiles(accept, handler) {
+  onPick = handler;
+  fileInput.accept = accept;
+  fileInput.value = "";
+  fileInput.click();
+}
+
+fileInput.addEventListener("change", () => {
+  const files = [...fileInput.files];
+  const handler = onPick;
+  onPick = null;
+  fileInput.value = "";
+  if (files.length > 0 && handler) {
+    handler(files);
+  }
+});
+
+/** "name.png" → "name (2).png", for a free name when the first one is taken. */
+function numbered(name, n) {
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? `${name.slice(0, dot)} (${n})${name.slice(dot)}` : `${name} (${n})`;
+}
+
+/**
+ * Uploads one file into `folder`, picking a free name if needed. A markdown
+ * file becomes a document. Resolves to `{ kind, path, meta }`.
+ */
+async function uploadFile(file, folder) {
+  const markdown = /\.md$/i.test(file.name);
+  if (markdown && file.size > MAX_DOCUMENT_BYTES) {
+    throw new UploadError("Documents must be at most 1 MB.");
+  }
+  if (file.size > MAX_FILE_BYTES) {
+    throw new UploadError("Files must be at most 10 MB.");
+  }
+  const content = markdown ? await file.text() : null;
+  const name = markdown ? file.name.replace(/\.md$/i, ".md") : file.name;
+  for (let n = 1; n <= 50; n++) {
+    const path = joinPath(folder, n === 1 ? name : numbered(name, n));
+    try {
+      if (markdown) {
+        const meta = await api("/api/documents", { method: "POST", body: { path, content } });
+        return { kind: "doc", path: meta.path, meta };
+      }
+      const meta = await api(`/api/files?${new URLSearchParams({ path })}`, { method: "POST", raw: file });
+      return { kind: "file", path: meta.path, meta };
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 409)) {
+        throw error;
+      }
+    }
+  }
+  throw new UploadError("There are too many files with this name.");
+}
+
+function uploadProblem(error) {
+  if (error instanceof UploadError) {
+    return error.message;
+  }
+  if (error instanceof ApiError) {
+    if (error.status === 401) {
+      return "Your session has expired. Reload the page to sign in again.";
+    }
+    if (error.status === 400 || error.status === 413) {
+      return error.message;
+    }
+  }
+  console.error(error);
+  return "Something went wrong. Try again.";
+}
+
+/** Uploads files one at a time into `folder`. Resolves to the ones that were uploaded. */
+async function uploadFiles(files, folder) {
+  const uploaded = [];
+  const problems = [];
+  for (const [index, file] of files.entries()) {
+    const text = files.length === 1 ? "Uploading…" : `Uploading ${index + 1} of ${files.length}…`;
+    statusText.textContent = text;
+    statusRetry.hidden = true;
+    try {
+      uploaded.push(await uploadFile(file, folder));
+    } catch (error) {
+      problems.push(`${file.name}: ${uploadProblem(error)}`);
+    }
+  }
+  if (statusText.textContent.startsWith("Uploading")) {
+    statusText.textContent = "";
+  }
+  if (uploaded.length > 0) {
+    await refreshList();
+  }
+  if (problems.length > 0) {
+    const heading = problems.length === 1 ? "Could not upload a file" : `Could not upload ${problems.length} files`;
+    openDialog({ heading, text: problems.join("\n"), confirmLabel: "OK", cancel: false, onSubmit: () => {} });
+  }
+  return uploaded;
+}
+
+/** Uploads images to the open document's folder and adds them at `range`. */
+async function addImages(files, range) {
+  const session = current;
+  if (!session) {
+    return;
+  }
+  const images = files.filter((file) => IMAGE_TYPES.includes(file.type));
+  if (images.length < files.length) {
+    openDialog({
+      heading: "Only images can go in a document",
+      text: "Use PNG, JPEG, GIF, WebP, or AVIF. Upload other files from the sidebar.",
+      confirmLabel: "OK",
+      cancel: false,
+      onSubmit: () => {},
+    });
+  }
+  if (images.length === 0) {
+    return;
+  }
+  const uploaded = await uploadFiles(images, folderOf(session.path));
+  // The server decides what is an image, from the content.
+  const shown = uploaded.filter((item) => item.kind === "file" && IMAGE_TYPES.includes(item.meta.content_type));
+  if (session !== current || shown.length === 0) {
+    return;
+  }
+  editor.insertImages(
+    shown.map((item) => {
+      const name = baseName(item.path);
+      const dot = name.lastIndexOf(".");
+      return { src: fileUrl(item.path), alt: dot > 0 ? name.slice(0, dot) : name };
+    }),
+    range,
+  );
+}
+
+/** Resolves to an error message, or to nothing if the file moved. */
+async function moveFileTo(from, to) {
+  let meta;
+  try {
+    meta = await api("/api/files/move", { method: "POST", body: { from, to } });
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) {
+      await refreshList();
+    }
+    return problemFor(error);
+  }
+  if (viewing === from) {
+    window.history.replaceState(null, "", docHref(meta.path));
+    showFile(meta);
+    markCurrent(meta.path);
+  }
+  await refreshList();
+}
+
+function promptMoveFile(path) {
+  const name = baseName(path);
+  const nameStart = path.length - name.length;
+  const dot = name.lastIndexOf(".");
+  openDialog({
+    heading: "Move or rename",
+    text: "Use / to put it in a folder.",
+    value: path,
+    selection: [nameStart, dot > 0 ? nameStart + dot : path.length],
+    confirmLabel: "Move",
+    onSubmit: (value) => {
+      const to = cleanPath(value);
+      if (to === "" || to.endsWith("/")) {
+        return "Enter a file name.";
+      }
+      if (isDocPath(to)) {
+        return "Only documents can end in .md.";
+      }
+      return to === path ? undefined : moveFileTo(path, to);
+    },
+  });
+}
+
+function promptDeleteFile(path) {
+  openDialog({
+    heading: "Delete file",
+    text: `${path} will be deleted. Documents that show it will show a broken image. This cannot be undone.`,
+    confirmLabel: "Delete",
+    danger: true,
+    onSubmit: async () => {
+      try {
+        await api(`/api/files/${encodePath(path)}`, { method: "DELETE" });
+      } catch (error) {
+        if (!(error instanceof ApiError && error.status === 404)) {
+          return problemFor(error);
+        }
+      }
+      if (viewing === path) {
+        closeDocument();
+        window.history.pushState(null, "", "/");
+        route();
+      }
+      await refreshList();
+    },
+  });
+}
+
+function download(path) {
+  const link = el("a", { href: fileUrl(path), download: baseName(path), hidden: "" });
+  document.body.append(link);
+  link.click();
+  link.remove();
+}
 
 docList.addEventListener("click", (event) => {
   const button = event.target.closest("button[data-action]");
@@ -686,6 +1051,9 @@ docList.addEventListener("click", (event) => {
   const { action } = button.dataset;
   if (action === "new") {
     createDocument(row.dataset.folder);
+  } else if (action === "upload") {
+    const { folder } = row.dataset;
+    pickFiles("", (files) => uploadFiles(files, folder));
   } else if (action === "folder-menu") {
     const { folder } = row.dataset;
     toggleMenu(button, `Folder ${folder}`, [{ label: "Move or rename…", run: () => promptMoveFolder(folder) }]);
@@ -697,15 +1065,27 @@ docList.addEventListener("click", (event) => {
       { label: "Move or rename…", run: () => promptMoveDocument(path) },
       { label: "Delete…", danger: true, run: () => promptDelete(path, title) },
     ]);
+  } else if (action === "file-menu") {
+    const { path } = row.querySelector(".doc-link").dataset;
+    toggleMenu(button, baseName(path), [
+      { label: "Download", run: () => download(path) },
+      { label: "Move or rename…", run: () => promptMoveFile(path) },
+      { label: "Delete…", danger: true, run: () => promptDeleteFile(path) },
+    ]);
   }
 });
 
 // ------------------------------------------------------------ drag and drop
 
 const DRAG_TYPE = "application/x-trama-path";
-/** What is being dragged: `{ kind: "doc" | "folder", path }`. */
+/** What is being dragged within the drawer: `{ kind: "doc" | "file" | "folder", path }`. */
 let drag = null;
 let dropTarget = null;
+
+/** Files dragged in from outside the page, to upload. */
+function isFileDrag(event) {
+  return drag === null && Boolean(event.dataTransfer?.types.includes("Files"));
+}
 
 /** Where the dragged item would end up if dropped in `folder`, or null if it cannot go there. */
 function destination(folder) {
@@ -738,7 +1118,7 @@ docList.addEventListener("dragstart", (event) => {
   const link = event.target.closest(".doc-link");
   const folderRow = event.target.closest(".folder-row");
   if (link) {
-    drag = { kind: "doc", path: link.dataset.path };
+    drag = { kind: link.dataset.kind, path: link.dataset.path };
   } else if (folderRow) {
     drag = { kind: "folder", path: folderRow.dataset.folder };
   } else {
@@ -751,12 +1131,26 @@ docList.addEventListener("dragstart", (event) => {
   // Changing the DOM during dragstart can cancel the drag in some browsers.
   requestAnimationFrame(() => {
     if (drag) {
+      dropRoot.textContent = "Move to the top level";
       drawer.dataset.dragging = "true";
     }
   });
 });
 
 drawer.addEventListener("dragover", (event) => {
+  if (isFileDrag(event)) {
+    if (drawer.dataset.dragging !== "files") {
+      dropRoot.textContent = "Upload to the top level";
+      drawer.dataset.dragging = "files";
+    }
+    const zone = event.target.closest("[data-drop]");
+    setDropTarget(zone);
+    if (zone) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "copy";
+    }
+    return;
+  }
   const zone = drag ? event.target.closest("[data-drop]") : null;
   if (!zone || destination(zone.dataset.drop) === null) {
     setDropTarget(null);
@@ -770,10 +1164,22 @@ drawer.addEventListener("dragover", (event) => {
 drawer.addEventListener("dragleave", (event) => {
   if (!drawer.contains(event.relatedTarget)) {
     setDropTarget(null);
+    if (drawer.dataset.dragging === "files") {
+      endDrag();
+    }
   }
 });
 
 drawer.addEventListener("drop", async (event) => {
+  if (isFileDrag(event)) {
+    const zone = event.target.closest("[data-drop]");
+    endDrag();
+    if (zone) {
+      event.preventDefault();
+      await uploadFiles([...event.dataTransfer.files], zone.dataset.drop);
+    }
+    return;
+  }
   const zone = drag ? event.target.closest("[data-drop]") : null;
   if (!zone) {
     return;
@@ -785,13 +1191,31 @@ drawer.addEventListener("drop", async (event) => {
   if (to === null) {
     return;
   }
-  const problem = kind === "doc" ? await moveDocumentTo(path, to) : await moveFolderTo(path, to);
+  const move = { doc: moveDocumentTo, file: moveFileTo, folder: moveFolderTo }[kind];
+  const problem = await move(path, to);
   if (problem) {
     showProblem(problem);
   }
 });
 
 drawer.addEventListener("dragend", endDrag);
+
+// Files dropped anywhere else would make the browser leave the app to open them.
+window.addEventListener("dragover", (event) => {
+  if (!event.defaultPrevented && event.dataTransfer?.types.includes("Files")) {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "none";
+  }
+});
+
+window.addEventListener("drop", (event) => {
+  if (event.dataTransfer?.types.includes("Files")) {
+    event.preventDefault();
+  }
+  if (drawer.dataset.dragging === "files") {
+    endDrag();
+  }
+});
 
 // ------------------------------------------------------------------ boot
 

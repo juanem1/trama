@@ -3,7 +3,7 @@
 // Formatting commands and autoformat change the DOM directly; undo and redo
 // use our own snapshots so they work the same way for every change.
 
-import { checkbox, safeHref } from "./markdown.js";
+import { checkbox, renderMarkdown, safeHref, safeImageSrc } from "./markdown.js";
 
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
 const TEXT_BLOCKS = "p, h1, h2, h3, h4, h5, h6, li, pre, th, td, div";
@@ -380,6 +380,26 @@ function styleOf(node) {
   return (node.getAttribute("style") ?? "").toLowerCase();
 }
 
+/** A pasted image URL, if it is one of Trama's files; browsers copy images with absolute URLs. */
+function sameOriginImageSrc(raw) {
+  try {
+    const url = new URL(raw, window.location.href);
+    return url.origin === window.location.origin && !url.search && !url.hash ? safeImageSrc(url.pathname) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Pasted text that is only markdown images, such as from "Copy markdown", as <img> nodes. */
+function markdownImages(text) {
+  if (!text.startsWith("![")) return null;
+  const rendered = renderMarkdown(text);
+  const only = rendered.childNodes.length === 1 ? rendered.firstChild : null;
+  if (only?.nodeName !== "P") return null;
+  const parts = [...only.childNodes].filter((node) => !(node.nodeType === Node.TEXT_NODE && node.data.trim() === ""));
+  return parts.length > 0 && parts.every((node) => node.nodeName === "IMG") ? parts : null;
+}
+
 /** Maps pasted HTML onto the shapes the editor supports. Builds new nodes; never reuses the input's. */
 function sanitize(source, target) {
   for (const node of source.childNodes) {
@@ -436,8 +456,17 @@ function sanitize(source, target) {
         out.setAttribute("href", href);
       }
     } else if (tag === "IMG") {
-      const alt = node.getAttribute("alt");
-      if (alt) target.append(alt);
+      // Images copied from Trama keep working; anything else becomes its alt text.
+      const alt = node.getAttribute("alt") ?? "";
+      const src = sameOriginImageSrc(node.getAttribute("src") ?? "");
+      if (src) {
+        const image = document.createElement("img");
+        image.setAttribute("src", src);
+        image.setAttribute("alt", alt);
+        target.append(image);
+      } else if (alt) {
+        target.append(alt);
+      }
       continue;
     } else if ((tag === "B" || tag === "STRONG") && !/font-weight:\s*(normal|[1-4]00)/.test(style)) {
       out = document.createElement("strong");
@@ -557,7 +586,7 @@ function toBlocks(container) {
 
 // ---------------------------------------------------------------- editor
 
-export function createEditor(root, { onChange, onSave, onOpenLink, onState = () => {} }) {
+export function createEditor(root, { onChange, onSave, onOpenLink, onState = () => {}, onPickImages = () => {}, onDropFiles = () => {} }) {
   const history = new History(root);
   let popover = null;
   // The last selection inside the editor, so toolbar buttons act on it after taking focus.
@@ -799,6 +828,42 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
     changed();
   }
 
+  /**
+   * Inserts images (`{ src, alt }`) at `at`, a range that may have been taken
+   * before an upload; it falls back to the selection if it is no longer in the editor.
+   */
+  function insertImages(images, at) {
+    if (!enabled() || images.length === 0) return;
+    let range = at && root.contains(at.startContainer) ? at : null;
+    if (!range) {
+      restoreFocus();
+      range = selectionRange();
+    }
+    if (!range) return;
+    history.record();
+    const pre = element(range.startContainer)?.closest("pre");
+    if (pre && root.contains(pre)) {
+      // Code blocks hold text only: put the images in a new paragraph after it.
+      const p = emptyParagraph();
+      topLevel(pre).after(p);
+      range = document.createRange();
+      range.setStart(p, 0);
+    } else {
+      range.deleteContents();
+    }
+    const fragment = document.createDocumentFragment();
+    let last = null;
+    for (const { src, alt } of images) {
+      last = document.createElement("img");
+      last.setAttribute("src", src);
+      last.setAttribute("alt", alt);
+      fragment.append(last);
+    }
+    range.insertNode(fragment);
+    setCaret(last.parentNode, [...last.parentNode.childNodes].indexOf(last) + 1);
+    changed();
+  }
+
   /** Runs a table menu action on the cell it was opened on. */
   function tableAction(action, cell) {
     if (!cell.isConnected || !root.contains(cell)) return;
@@ -964,6 +1029,7 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
     codeblock: toggleCodeBlock,
     table: insertTable,
     rule: insertRule,
+    image: () => onPickImages(selectionRange()?.cloneRange() ?? null),
     undo: () => undo(),
     redo: () => redo(),
   };
@@ -1618,7 +1684,11 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
     range.deleteContents();
 
     let nodes;
-    if (html && !inCode) {
+    // Markdown image source counts as images even when copied from a rendered page, with HTML.
+    const images = inCode ? null : markdownImages(plain.trim());
+    if (images) {
+      nodes = images;
+    } else if (html && !inCode) {
       const parsed = new DOMParser().parseFromString(html, "text/html");
       const blocks = toBlocks(sanitize(parsed.body, document.createElement("div")));
       const only = blocks.childNodes.length === 1 ? blocks.firstChild : null;
@@ -1685,6 +1755,14 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
     if (range) insertSanitized(event.clipboardData, range);
   });
 
+  root.addEventListener("dragover", (event) => {
+    // Files can be dropped in to add images.
+    if (enabled() && event.dataTransfer?.types.includes("Files")) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "copy";
+    }
+  });
+
   root.addEventListener("drop", (event) => {
     if (!enabled() || !event.dataTransfer) return;
     event.preventDefault();
@@ -1698,7 +1776,11 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
       : document.caretRangeFromPoint?.(event.clientX, event.clientY);
     if (range && root.contains(range.startContainer)) {
       setCaret(range.startContainer, range.startOffset);
-      insertSanitized(event.dataTransfer, range);
+      if (event.dataTransfer.files.length > 0) {
+        onDropFiles([...event.dataTransfer.files], range);
+      } else {
+        insertSanitized(event.dataTransfer, range);
+      }
     }
   });
 
@@ -1753,5 +1835,5 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
     }
   });
 
-  return { load, disable, run, state };
+  return { load, disable, run, state, insertImages };
 }

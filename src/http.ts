@@ -18,6 +18,10 @@ const SECURITY_HEADERS: Record<string, string> = {
 export function withSecurityHeaders(response: Response): Response {
   const secured = new Response(response.body, response);
   for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
+    // A route may set a stricter policy of its own, as `/files/*` does.
+    if (name === "Content-Security-Policy" && secured.headers.has(name)) {
+      continue;
+    }
     secured.headers.set(name, value);
   }
   return secured;

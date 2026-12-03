@@ -74,6 +74,7 @@ export function createToolbar(toolbar, editor) {
     press("codeblock", inCode, state.inItem || inTable);
     press("table", false, inCode || inTable);
     press("rule", false, inTable);
+    press("image", false, inCode);
     press("undo", false, !state.canUndo);
     press("redo", false, !state.canRedo);
     select.value = state.block;

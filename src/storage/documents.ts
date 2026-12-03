@@ -34,7 +34,8 @@ function badRequest(code: string, message: string): HttpError {
   return new HttpError(400, code, message);
 }
 
-export function validatePath(path: unknown): string {
+/** The checks shared by document and file paths. */
+export function validateRelativePath(path: unknown): string {
   if (typeof path !== "string" || path.length === 0) {
     throw badRequest("invalid_path", "Path is required");
   }
@@ -44,9 +45,6 @@ export function validatePath(path: unknown): string {
   if (path.startsWith("/")) {
     throw badRequest("invalid_path", "Path must be relative");
   }
-  if (!path.endsWith(".md")) {
-    throw badRequest("invalid_path", "Path must end in .md");
-  }
   // Control characters (U+0000–U+001F, U+007F) are never valid in a path.
   if (/[\u0000-\u001f\u007f]/.test(path)) {
     throw badRequest("invalid_path", "Path must not contain control characters");
@@ -55,6 +53,14 @@ export function validatePath(path: unknown): string {
     if (segment === "" || segment === "." || segment === "..") {
       throw badRequest("invalid_path", "Path segments must not be empty, '.' or '..'");
     }
+  }
+  return path;
+}
+
+export function validatePath(value: unknown): string {
+  const path = validateRelativePath(value);
+  if (!path.endsWith(".md")) {
+    throw badRequest("invalid_path", "Path must end in .md");
   }
   if (path.endsWith("/.md") || path === ".md") {
     throw badRequest("invalid_path", "File name must not be empty");
@@ -109,7 +115,7 @@ export function deriveTitle(path: string, content: string): string {
   return fileName.slice(0, -".md".length);
 }
 
-function encodeCursor(path: string): string {
+export function encodeCursor(path: string): string {
   const bytes = new TextEncoder().encode(path);
   let binary = "";
   for (const byte of bytes) {
@@ -118,7 +124,7 @@ function encodeCursor(path: string): string {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-function decodeCursor(cursor: string): string {
+export function decodeCursor(cursor: string): string {
   try {
     const base64 = cursor.replace(/-/g, "+").replace(/_/g, "/");
     const binary = atob(base64 + "=".repeat((4 - (base64.length % 4)) % 4));
@@ -210,7 +216,7 @@ export async function documentExists(db: D1Database, path: string): Promise<bool
   return (await db.prepare("SELECT 1 FROM documents WHERE path = ?1").bind(path).first()) !== null;
 }
 
-function isUniqueViolation(error: unknown): boolean {
+export function isUniqueViolation(error: unknown): boolean {
   return error instanceof Error && /UNIQUE constraint failed/i.test(error.message);
 }
 
@@ -271,64 +277,66 @@ export function validateFolder(folder: unknown): string {
   return folder;
 }
 
-// Valid paths never contain control characters, so this prefix cannot collide with a document.
+// Valid paths never contain control characters, so this prefix cannot collide with a document or file.
 const MOVE_PREFIX = "\u0001move/";
+// Folders are shared by documents and files. Table names are constants, never input.
+const FOLDER_TABLES = ["documents", "files"] as const;
 
-/** Moves every document under `from/` to `to/`, atomically. Returns how many documents moved. */
+/** Moves every document and file under `from/` to `to/`, atomically. Returns how many moved. */
 export async function moveFolder(db: D1Database, from: string, to: string): Promise<number> {
   if (to === from || to.startsWith(`${from}/`)) {
     throw badRequest("invalid_folder", "A folder cannot be moved into itself");
   }
   const source = `${from}/`;
   const target = `${to}/`;
-  const prefixed = (prefix: string) =>
+  const prefixed = (table: string, prefix: string) =>
     db
-      .prepare("SELECT path FROM documents WHERE substr(path, 1, length(?1)) = ?1")
+      .prepare(`SELECT path FROM ${table} WHERE substr(path, 1, length(?1)) = ?1`)
       .bind(prefix)
       .all<{ path: string }>()
       .then(({ results }) => results.map((row) => row.path));
 
-  const moving = await prefixed(source);
-  if (moving.length === 0) {
+  let total = 0;
+  for (const table of FOLDER_TABLES) {
+    const moving = await prefixed(table, source);
+    total += moving.length;
+    const movingSet = new Set(moving);
+    const nextPaths = new Set<string>();
+    for (const path of moving) {
+      const next = target + path.slice(source.length);
+      if (next.length > MAX_PATH_LENGTH) {
+        throw badRequest("invalid_path", `Path must be at most ${MAX_PATH_LENGTH} characters: ${next}`);
+      }
+      nextPaths.add(next);
+    }
+    for (const existing of await prefixed(table, target)) {
+      if (nextPaths.has(existing) && !movingSet.has(existing)) {
+        throw new HttpError(409, "already_exists", `Something already exists at ${existing}`);
+      }
+    }
+  }
+  if (total === 0) {
     return 0;
   }
-  const movingSet = new Set(moving);
-  const nextPaths = new Set<string>();
-  for (const path of moving) {
-    const next = target + path.slice(source.length);
-    if (next.length > MAX_PATH_LENGTH) {
-      throw badRequest("invalid_path", `Path must be at most ${MAX_PATH_LENGTH} characters: ${next}`);
-    }
-    nextPaths.add(next);
-  }
-  for (const existing of await prefixed(target)) {
-    if (nextPaths.has(existing) && !movingSet.has(existing)) {
-      throw alreadyExists();
-    }
-  }
 
-  // Two steps, so documents in the same move never collide with each other mid-update.
+  // Two steps per table, so items in the same move never collide with each other mid-update.
+  const rename = (table: string, fromPrefix: string, toPrefix: string) =>
+    db
+      .prepare(
+        `UPDATE ${table} SET path = ?2 || substr(path, length(?1) + 1)
+         WHERE substr(path, 1, length(?1)) = ?1
+         RETURNING path`,
+      )
+      .bind(fromPrefix, toPrefix);
   try {
-    const [, result] = await db.batch([
-      db
-        .prepare(
-          `UPDATE documents SET path = ?2 || substr(path, length(?1) + 1)
-           WHERE substr(path, 1, length(?1)) = ?1`,
-        )
-        .bind(source, MOVE_PREFIX),
-      db
-        .prepare(
-          `UPDATE documents SET path = ?2 || substr(path, length(?1) + 1)
-           WHERE substr(path, 1, length(?1)) = ?1
-           RETURNING path`,
-        )
-        .bind(MOVE_PREFIX, target),
-    ]);
-    // `meta.changes` also counts the FTS trigger writes.
-    return result?.results.length ?? 0;
+    const results = await db.batch<{ path: string }>(
+      FOLDER_TABLES.flatMap((table) => [rename(table, source, MOVE_PREFIX), rename(table, MOVE_PREFIX, target)]),
+    );
+    // `meta.changes` also counts the FTS trigger writes, so count the returned rows of the second steps.
+    return results.filter((_, index) => index % 2 === 1).reduce((sum, result) => sum + result.results.length, 0);
   } catch (error) {
     if (isUniqueViolation(error)) {
-      throw alreadyExists();
+      throw new HttpError(409, "already_exists", "Something already exists at the new path");
     }
     throw error;
   }

@@ -8,18 +8,18 @@ Trama is a private workspace for one owner and one or two collaborators. Unauthe
 
 | Threat | Mitigation |
 |---|---|
-| Anonymous access to the UI, API, or images | Cloudflare Access in front of the whole hostname, with an email allowlist. |
-| Bypassing Access (for example, hitting the `*.workers.dev` URL directly) | `workers_dev` is disabled. The Worker independently validates the Access JWT on `/api/*` and `/img/*`. |
+| Anonymous access to the UI, API, or files | Cloudflare Access in front of the whole hostname, with an email allowlist. |
+| Bypassing Access (for example, hitting the `*.workers.dev` URL directly) | `workers_dev` is disabled. The Worker independently validates the Access JWT on `/api/*` and `/files/*`. |
 | Stolen or leaked MCP token | Tokens are shown only once and stored only as a hash. They are revocable, and their last use is tracked. |
 | Stored XSS through markdown | The renderer builds DOM nodes from `marked` tokens, never parses or emits raw HTML, sanitizes URLs, and runs under a strict CSP. |
-| Malicious image uploads (SVG with script, polyglots) | Raster types only (no SVG). Uploads are validated by magic bytes, and images are served with `nosniff`. |
-| CSRF on the JSON API | Writes require a JSON content type, and the Worker checks the `Origin` header. |
-| Public R2 objects | The bucket is private, and every image is served through the Worker after authentication. |
+| Malicious uploads (HTML, SVG with script, polyglots) | The type comes from magic bytes. Only raster images and PDFs are served inline; everything else is a download, with `nosniff` and a sandboxing CSP. |
+| CSRF on the JSON API | Writes check the `Origin` header. JSON writes also require a JSON content type. |
+| Public R2 objects | The bucket is private, and every file is served through the Worker after authentication. |
 
 ## Human authentication: Cloudflare Access
 
 - An Access **self-hosted application** covers the app's hostname. Its *Allow* policy lists explicit emails (owner plus collaborators). The identity provider is the One-time PIN or GitHub.
-- Access adds `Cf-Access-Jwt-Assertion` to every authenticated request. For `/api/*` and `/img/*`, the Worker:
+- Access adds `Cf-Access-Jwt-Assertion` to every authenticated request. For `/api/*` and `/files/*`, the Worker:
   1. Fetches the team's JWKS from `https://<team>.cloudflareaccess.com/cdn-cgi/access/certs` and caches it.
   2. Verifies the RS256 signature with **WebCrypto** (no JWT library).
   3. Checks `aud` against the application's AUD tag, checks `iss` against the team domain, and checks `exp` and `nbf`.
@@ -40,31 +40,37 @@ Trama is a private workspace for one owner and one or two collaborators. Unauthe
 - Token format: `trama_` followed by 32 random bytes from `crypto.getRandomValues`, encoded as base64url.
 - Storage: only the hex SHA-256 of the token is stored. Because the tokens are high-entropy, a fast hash is enough.
 - Lifecycle: tokens are created and revoked from the UI, which is behind Access. The plaintext is displayed exactly once. Each use updates `last_used_at`.
-- An MCP token grants full read/write access to documents and images. There are no scopes in v1.
+- An MCP token grants full read/write access to documents and files. There are no scopes in v1.
 
 ## Content safety
 
 ### Markdown rendering
 
 - Raw HTML in markdown is rendered as escaped text, never as HTML.
-- Link URLs allow only `http:`, `https:`, `mailto:`, and relative URLs. Image URLs allow only relative URLs (`/img/...`), because the CSP blocks external images.
+- Link URLs allow only `http:`, `https:`, `mailto:`, and relative URLs. Image URLs allow only uploaded files (`/files/<path>`), because the CSP blocks external images.
 - All text output is escaped. The renderer builds DOM nodes from `marked` tokens with `textContent`, and never uses `innerHTML`.
 - Pasted HTML in the editor is parsed in an inert document (`DOMParser`) and rebuilt from scratch with only the supported elements; links and images go through the same URL filters.
 
-### Image uploads
+### File uploads
 
-- Allowed types: `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `image/avif`. **SVG is rejected.**
-- The type is detected from magic bytes. The client-declared `Content-Type` and file extension are not trusted.
-- The maximum size is 10 MB. Through MCP, base64 payloads are capped by the same decoded limit.
-- Images are served with:
-  - the stored `Content-Type`
-  - `X-Content-Type-Options: nosniff`
-  - `Content-Disposition: inline`
-  - `Cache-Control: private`
+- Any file can be uploaded, up to 10 MB. Through MCP, base64 payloads are capped by the same decoded limit.
+- The type is detected from magic bytes. The client-declared `Content-Type` and the file extension are not trusted. Recognized types are `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `image/avif`, and `application/pdf`; everything else, including SVG and HTML, is stored as `application/octet-stream`.
+- Only the raster image types can be embedded in documents.
+- Uploads must come from the app's own origin (`Origin` check). The body is read as a stream and rejected as soon as it passes the limit.
+
+### Serving files
+
+`GET /files/<path>` responds with:
+
+- `Content-Type`: the detected type for images and PDFs, `application/octet-stream` for everything else.
+- `Content-Disposition: inline` for images and PDFs, `attachment` for everything else, so other files are never rendered.
+- `Content-Security-Policy: default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox`. PDFs get the same policy without `sandbox` (plus `object-src 'self'`), because it can stop browsers' built-in PDF viewers; a PDF cannot run script in the app's origin.
+- `X-Content-Type-Options: nosniff`.
+- `Cache-Control: private, no-cache` with an `ETag`, so a path that now holds a different file is never served stale.
 
 ## HTTP headers
 
-All responses from the Worker include the headers below. Static assets do not pass through the Worker, so `public/_headers` sets the same headers on them:
+All responses from the Worker include the headers below, except that `/files/*` sets its own `Content-Security-Policy`. Static assets do not pass through the Worker, so `public/_headers` sets the same headers on them:
 
 ```
 Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'

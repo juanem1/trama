@@ -1,14 +1,14 @@
 # Trama
 
-A tiny, self-hosted, open-source workspace for markdown notes and images, with access for AI agents over MCP. It runs entirely on Cloudflare and is private by default.
+A tiny, self-hosted, open-source workspace for markdown notes and files, with access for AI agents over MCP. It runs entirely on Cloudflare and is private by default.
 
-> **Status:** pre-alpha. The documentation describes the intended design. Only the documents JSON API (`/api/documents`, `/api/folders`, `/api/search`) and a UI to list, read, edit in place, create, move, rename, and delete documents are implemented so far.
+> **Status:** pre-alpha. The documentation describes the intended design. Only the documents and files JSON API (`/api/documents`, `/api/files`, `/api/folders`, `/api/search`) and a UI to list, read, edit in place, create, move, rename, and delete documents and files are implemented so far.
 
 ## Features
 
 - **Markdown:** read, write, and search markdown documents organized in folder-like paths.
-- **Images:** upload, store, and view images, and reference them from your documents.
-- **MCP:** connect any AI agent through the Model Context Protocol to list, read, write, and search documents and images.
+- **Files:** upload images, PDFs, and any other file into folders, like a drive, and show images in your documents.
+- **MCP:** connect any AI agent through the Model Context Protocol to list, read, write, and search documents and files.
 - **Online:** deployed on Cloudflare's edge, so it is reachable from anywhere.
 - **Private:** Cloudflare Access protects the app with an email allowlist, and agents use revocable bearer tokens.
 
@@ -19,7 +19,7 @@ A tiny, self-hosted, open-source workspace for markdown notes and images, with a
 | Compute | Cloudflare Workers (TypeScript) |
 | UI | Vanilla HTML/CSS/JS on Workers Static Assets |
 | Documents and metadata | Cloudflare D1 (SQLite + FTS5) |
-| Images | Cloudflare R2 (private bucket) |
+| Files | Cloudflare R2 (private bucket) |
 | Auth | Cloudflare Access (humans), bearer tokens (MCP) |
 | Tooling | Bun + Wrangler |
 
@@ -32,7 +32,7 @@ All documentation lives in [`docs/`](docs/):
 | Document | Description |
 |---|---|
 | [Architecture](docs/architecture.md) | Components, routes, request flows, runtime vs tooling, and repository layout. |
-| [Data model](docs/data-model.md) | D1 schema (documents, FTS5, images, tokens) and R2 layout. |
+| [Data model](docs/data-model.md) | D1 schema (documents, FTS5, files, tokens) and R2 layout. |
 | [Security](docs/security.md) | Threat model, Cloudflare Access, MCP tokens, content safety, and headers. |
 | [MCP server](docs/mcp.md) | Transport, authentication, and the tool catalog for agents. |
 | [Decision log](docs/decisions.md) | Why things are the way they are, plus open questions. |

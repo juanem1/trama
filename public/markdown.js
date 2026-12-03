@@ -20,10 +20,25 @@ export function safeHref(url) {
   return url.trim();
 }
 
-/** Only images served by Trama itself, by id: `/img/<id>`. */
+/** The URL of an uploaded file, with each path segment encoded. */
+export function fileUrl(path) {
+  return "/files/" + path.split("/").map(encodeURIComponent).join("/");
+}
+
+/** Only files served by Trama itself: `/files/<path>`, returned in canonical encoded form. */
 export function safeImageSrc(url) {
-  const normalized = normalizeUrl(url);
-  return /^\/img\/[A-Za-z0-9_-]+$/.test(normalized) ? normalized : null;
+  const trimmed = url.trim();
+  if (!trimmed.startsWith("/files/") || /[?#\\\u0000-\u001f\u007f]/.test(trimmed)) {
+    return null;
+  }
+  let segments;
+  try {
+    segments = trimmed.slice("/files/".length).split("/").map(decodeURIComponent);
+  } catch {
+    return null;
+  }
+  const invalid = (segment) => segment === "" || segment === "." || segment === ".." || /[/\u0000-\u001f\u007f]/.test(segment);
+  return segments.some(invalid) ? null : fileUrl(segments.join("/"));
 }
 
 const entities = new Map();

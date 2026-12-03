@@ -2,17 +2,17 @@
 
 > Status: design phase. This document describes the intended architecture; nothing here is implemented yet.
 
-Trama is a single Cloudflare Worker that serves a small web UI, a JSON API, image bytes, and an MCP endpoint. Markdown documents and metadata live in D1, image binaries live in R2, and access is gated by Cloudflare Access (humans) or bearer tokens (MCP agents).
+Trama is a single Cloudflare Worker that serves a small web UI, a JSON API, uploaded files, and an MCP endpoint. Markdown documents and metadata live in D1, file bytes live in R2, and access is gated by Cloudflare Access (humans) or bearer tokens (MCP agents).
 
 ## Components
 
 | Component | Technology | Responsibility |
 |---|---|---|
 | Edge auth | Cloudflare Access (Zero Trust) | Authenticates humans before any request reaches the Worker. Allowlist of 1–3 emails. |
-| Worker | Cloudflare Workers (TypeScript) | Routing, Access JWT validation, JSON API, image upload/serving, MCP server. |
+| Worker | Cloudflare Workers (TypeScript) | Routing, Access JWT validation, JSON API, file upload/serving, MCP server. |
 | Static UI | Workers Static Assets | Vanilla HTML/CSS/JS editor and viewer. No framework. |
 | Documents | Cloudflare D1 (SQLite) | Markdown content, metadata, and full-text index (FTS5). |
-| Images | Cloudflare R2 (private bucket) | Image binaries. Never exposed publicly; always served through the Worker. |
+| Files | Cloudflare R2 (private bucket) | Uploaded files (images, PDFs, anything else). Never exposed publicly; always served through the Worker. |
 | MCP | `@modelcontextprotocol/sdk` | Stateless Streamable HTTP server exposing document and image tools. |
 
 ## Diagram
@@ -28,8 +28,8 @@ flowchart LR
         ACC[Cloudflare Access]
         W[Worker]
         SA[Static Assets<br/>HTML/CSS/JS]
-        D1[(D1<br/>documents, FTS5,<br/>images meta, tokens)]
-        R2[(R2<br/>image binaries)]
+        D1[(D1<br/>documents, FTS5,<br/>files meta, tokens)]
+        R2[(R2<br/>file bytes)]
     end
 
     B -->|login via Access| ACC
@@ -44,10 +44,22 @@ flowchart LR
 
 | Route | Auth | Purpose |
 |---|---|---|
-| `/`, `/d/<path>`, static files | Cloudflare Access | Web UI (editor, viewer, image gallery, token management). `/d/<path>` opens a document; it falls back to `index.html`. |
+| `/`, `/d/<path>`, static files | Cloudflare Access | Web UI (editor, viewer, files, token management). `/d/<path>` opens a document if the path ends in `.md`, and a file's page otherwise; it falls back to `index.html`. |
 | `/api/*` | Cloudflare Access + JWT validation in the Worker | JSON API used by the UI. |
-| `/img/:id` | Cloudflare Access + JWT validation in the Worker | Streams an image from R2. Markdown references images by this URL. |
+| `/files/<path>` | Cloudflare Access + JWT validation in the Worker | Streams a file's bytes from R2. Markdown embeds images by this URL. See [security.md](security.md#serving-files). |
 | `/mcp` | Bearer token (Access bypass for this path only) | MCP Streamable HTTP endpoint. |
+
+### Files API
+
+| Method and path | Purpose |
+|---|---|
+| `GET /api/files?prefix=&limit=&cursor=` | Lists files: `path`, `content_type`, `size`, `created_at`, `created_by`, plus `next_cursor`. |
+| `POST /api/files?path=<path>` | Uploads a file. The body is the file's raw bytes. `409` if the path is taken, `413` over 10 MB. |
+| `GET /api/files/<path>` | A file's metadata. |
+| `DELETE /api/files/<path>` | Deletes a file. |
+| `POST /api/files/move` | Moves or renames a file (`{ from, to }`). |
+
+`POST /api/folders/move` moves documents and files together. See [D-021](decisions.md#d-021-files-in-folders).
 
 ## Request flows
 
@@ -55,7 +67,7 @@ flowchart LR
 
 1. The browser requests the app. Cloudflare Access redirects to login if there is no valid session.
 2. After login, Access forwards the request with a signed `Cf-Access-Jwt-Assertion` header.
-3. Static assets are served directly. For `/api/*` and `/img/*`, the Worker verifies the JWT (signature, `aud`, `iss`, expiry) and extracts the user's email.
+3. Static assets are served directly. For `/api/*` and `/files/*`, the Worker verifies the JWT (signature, `aud`, `iss`, expiry) and extracts the user's email.
 4. The Worker reads or writes D1/R2 and records the email as `created_by` / `updated_by`.
 
 ### Agent (MCP)
@@ -74,7 +86,7 @@ flowchart LR
 
 - **Runtime:** Cloudflare Workers (`workerd`). Bun APIs (`Bun.*`) are **not** available at runtime. Use Web Platform APIs (Fetch, WebCrypto, Streams).
 - **Tooling:** Bun is the package manager, test runner, and script runner. `wrangler` handles local dev, D1 migrations, type generation, and deploys.
-- **Frontend:** plain ES modules in `public/`, with no build step. Workers Static Assets serves them directly, in single-page application mode, and the Worker runs first only for `/api/*`, `/img/*`, and `/mcp`. See [D-014](decisions.md#d-014-plain-js-modules-for-the-frontend-no-build-step).
+- **Frontend:** plain ES modules in `public/`, with no build step. Workers Static Assets serves them directly, in single-page application mode, and the Worker runs first only for `/api/*`, `/files/*`, and `/mcp`. See [D-014](decisions.md#d-014-plain-js-modules-for-the-frontend-no-build-step).
 
 ## Tentative repository layout
 

@@ -43,19 +43,19 @@ CREATE VIRTUAL TABLE documents_fts USING fts5(
 
 Triggers on `documents` (`AFTER INSERT`, `AFTER UPDATE`, `AFTER DELETE`) keep the index in sync. Searches rank results with `bm25()` and return excerpts from `snippet()`. User queries are escaped (each term is quoted) so that FTS5 syntax errors cannot be triggered from input.
 
-### `images`
+### `files`
 
 | Column | Type | Notes |
 |---|---|---|
-| `id` | `TEXT PRIMARY KEY` | Random, URL-safe identifier. Used in `/img/:id`. |
-| `r2_key` | `TEXT NOT NULL UNIQUE` | Object key in R2. |
-| `filename` | `TEXT NOT NULL` | Original file name. Display only. |
-| `content_type` | `TEXT NOT NULL` | Validated against an allowlist. See [security.md](security.md). |
+| `id` | `TEXT PRIMARY KEY` | Random UUID. |
+| `path` | `TEXT NOT NULL UNIQUE` | For example `photos/beach.png`. Same rules as document paths, but must not end in `.md`. |
+| `r2_key` | `TEXT NOT NULL UNIQUE` | Object key in R2: `files/<id>`. |
+| `content_type` | `TEXT NOT NULL` | Detected from the bytes: a raster image type, `application/pdf`, or `application/octet-stream`. See [security.md](security.md#file-uploads). |
 | `size` | `INTEGER NOT NULL` | Bytes. |
 | `created_at` | `INTEGER NOT NULL` | |
 | `created_by` | `TEXT NOT NULL` | |
 
-Images are standalone. They do not belong to a document. Documents reference them by URL (`![alt](/img/<id>)`).
+Files share folders with documents: a folder is a path prefix of either. Moving or renaming a file changes only its `path`; the R2 key stays the same. Documents embed images by path (`![alt](/files/photos/beach.png)`), so moving, renaming, or deleting an image breaks those references.
 
 ### `api_tokens`
 
@@ -72,7 +72,7 @@ Images are standalone. They do not belong to a document. Documents reference the
 ## R2
 
 - There is a single **private** bucket, with no public access and no `r2.dev` URL.
-- The key layout is `images/<id>`. The key contains no user-controlled path segments.
+- The key layout is `files/<id>`. The key contains no user-controlled path segments.
 - The object's `Content-Type` is set at upload time from the validated type.
 
 ## Caveats

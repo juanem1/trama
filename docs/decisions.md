@@ -9,7 +9,7 @@ Format: **Context → Decision → Alternatives considered.**
 ## D-001: Cloudflare as the only platform
 
 - **Context:** The app must be online, cheap to run, and simple to operate for a single owner.
-- **Decision:** Use Cloudflare Workers for compute, Workers Static Assets for the UI, D1 for data, R2 for images, and Access for authentication.
+- **Decision:** Use Cloudflare Workers for compute, Workers Static Assets for the UI, D1 for data, R2 for files, and Access for authentication.
 - **Alternatives:** A VPS (more operations work) or other serverless providers (would need several vendors for storage and auth).
 
 ## D-002: Bun for tooling, Workers for runtime
@@ -80,13 +80,13 @@ Format: **Context → Decision → Alternatives considered.**
 ## D-014: Plain JS modules for the frontend, no build step
 
 - **Context:** The UI is small, and every build step is one more tool to run and keep in sync.
-- **Decision:** The frontend is plain ES modules, HTML, and CSS in `public/`, served as-is by Workers Static Assets. Unknown paths fall back to `index.html` (single-page application mode), and the Worker runs first only for `/api/*`, `/img/*`, and `/mcp`. Static assets do not pass through the Worker, so `public/_headers` repeats the Worker's security headers.
+- **Decision:** The frontend is plain ES modules, HTML, and CSS in `public/`, served as-is by Workers Static Assets. Unknown paths fall back to `index.html` (single-page application mode), and the Worker runs first only for `/api/*`, `/files/*`, and `/mcp`. Static assets do not pass through the Worker, so `public/_headers` repeats the Worker's security headers.
 - **Alternatives:** TypeScript bundled with `bun build` (adds a build step and generated files for little gain at this size).
 
 ## D-015: Development-only Access bypass
 
 - **Context:** Locally there is no Cloudflare Access, so `/api/*` always returns `401` and the UI cannot be used.
-- **Decision:** When the `DEV_ACCESS_EMAIL` var is set (only in `.dev.vars`), `/api/*` and `/img/*` requests to `localhost` or `127.0.0.1` skip the JWT check and use that email as the actor. If the var is set and the request is for any other host, the Worker fails closed with `500`. It never applies to `/mcp`.
+- **Decision:** When the `DEV_ACCESS_EMAIL` var is set (only in `.dev.vars`), `/api/*` and `/files/*` requests to `localhost` or `127.0.0.1` skip the JWT check and use that email as the actor. If the var is set and the request is for any other host, the Worker fails closed with `500`. It never applies to `/mcp`.
 - **Alternatives:** Minting fake Access JWTs locally (more code), or only testing against the deployed app (slow feedback).
 
 ## D-016: marked as the markdown parser
@@ -119,11 +119,16 @@ Format: **Context → Decision → Alternatives considered.**
 - **Decision:** `POST /api/documents/move` (`{ from, to }`) changes one document's path, and `POST /api/folders/move` (`{ from, to }`) changes the prefix of every document in a folder, atomically, failing with `409` if any destination already exists. A move keeps the content and `updated_at`, so an editor that has the document open keeps saving without a conflict; the UI just updates its path and URL. Links to the old path in other documents are not rewritten. In the drawer, documents and folders have a menu to move, rename, or delete them, folders have a button to create a document inside, and documents and folders can be dragged onto another folder or to the top level.
 - **Alternatives:** Moving as create plus delete from the client (not atomic, loses `created_at`); rewriting links on move (rewrites other people's documents without them editing).
 
+## D-021: Files in folders
+
+- **Context:** Besides images inside documents, the workspace should hold loose files (images, PDFs, Word documents, anything) in folders, like a file drive.
+- **Decision:** Supersedes [D-009](#d-009-images-in-a-private-r2-bucket-standalone). Any file up to 10 MB can be uploaded to a path such as `photos/beach.png`, in the same implicit folders as documents ([D-008](#d-008-folder-like-paths-no-history-in-v1)). Metadata lives in a D1 `files` table and the bytes in the private R2 bucket under a random key, so moving or renaming touches only D1. `POST /api/folders/move` moves documents and files together, atomically. Uploads send the raw bytes with the path in the query string (`POST /api/files?path=`), and a taken name gets a ` (2)` suffix in the UI. Uploading a `.md` file imports it as a document. Types come from magic bytes ([security.md](security.md#file-uploads)): only raster images and PDFs are shown inline, and only images can be embedded in documents, by path (`![alt](/files/<path>)`). Moving, renaming, or deleting a file does not rewrite those references. In the UI, files appear in the drawer with documents and can be uploaded from the header, from a folder, or by dropping them on a folder; they have a menu to download, move, rename, or delete them, and `/d/<path>` shows a file's page. In the editor, the toolbar's image button and dropping image files upload them to the document's folder and insert them at the caret.
+- **Alternatives:** Images by id, outside folders (D-009: cannot browse files like a drive); referencing by id (survives moves, but markdown is unreadable); multipart uploads (more parsing for the same result).
+
 ---
 
 ## Open questions
 
 - Concurrent edits from MCP: should `update_document` accept `expected_updated_at` like the HTTP API ([D-018](#d-018-optimistic-concurrency-for-document-updates))?
 - MCP: should agents get `move_document` and `move_folder` tools, like the HTTP API ([D-020](#d-020-moving-documents-and-folders))?
-- Image deletion: should it be added to v1, and how should images still referenced by documents be handled?
 - Backups: how to export D1 (which has FTS5 virtual tables) and R2 on a schedule.

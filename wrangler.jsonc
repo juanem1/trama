@@ -17,8 +17,15 @@
   "assets": {
     "directory": "public",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/img/*", "/mcp"]
+    "run_worker_first": ["/api/*", "/files/*", "/mcp"]
   },
+  "r2_buckets": [
+    {
+      // Private bucket for uploaded files. Never enable public access or an r2.dev URL.
+      "binding": "FILES",
+      "bucket_name": "trama-files"
+    }
+  ],
   "d1_databases": [
     {
       "binding": "DB",

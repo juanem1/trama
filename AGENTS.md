@@ -2,7 +2,7 @@
 
 Guidance for AI coding agents (and humans) working on Trama.
 
-Trama is a small, private markdown and image workspace with an MCP server. It runs on Cloudflare Workers, uses D1 for documents and metadata, R2 for images, and Cloudflare Access for authentication. Start with [README.md](README.md), which is the index for all documentation.
+Trama is a small, private markdown and file workspace with an MCP server. It runs on Cloudflare Workers, uses D1 for documents and metadata, R2 for files, and Cloudflare Access for authentication. Start with [README.md](README.md), which is the index for all documentation.
 
 ## Ground rules
 
@@ -32,12 +32,12 @@ Trama is a small, private markdown and image workspace with an MCP server. It ru
 
 ## Security invariants (non-negotiable)
 
-- Never remove or weaken Cloudflare Access JWT validation on `/api/*` and `/img/*`.
+- Never remove or weaken Cloudflare Access JWT validation on `/api/*` and `/files/*`.
 - `/mcp` must require a valid, non-revoked bearer token. It must never accept Access cookies.
 - Never store tokens or secrets in plaintext. Store only hashes of tokens.
 - Never render raw HTML from markdown. Never use `innerHTML` with unescaped content.
-- Never accept SVG or other active content as an image. Validate image types by magic bytes.
-- The R2 bucket stays private. Images are served only through the Worker.
+- Never serve SVG, HTML, or other active content inline. Detect file types by magic bytes; anything that is not a raster image or PDF is served as a download.
+- The R2 bucket stays private. Files are served only through the Worker.
 - Never commit secrets, `.dev.vars`, or real tokens.
 
 See [docs/security.md](docs/security.md) for details.
