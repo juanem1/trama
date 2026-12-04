@@ -180,24 +180,70 @@
       </form>
     </dialog>
 
-    <dialog class="dialog settings" id="settings-dialog" aria-labelledby="settings-title">
-      <form method="dialog">
-        <h2 class="dialog-title" id="settings-title">Settings</h2>
-        <fieldset class="setting">
-          <legend class="setting-label">Reading size</legend>
-          <p class="setting-hint" id="reading-hint">How wide documents are on large screens. Small screens always use the full width.</p>
-          <div class="segmented" id="reading-size" aria-describedby="reading-hint">
-            <label><input type="radio" name="reading" value="sm" /><span>sm</span></label>
-            <label><input type="radio" name="reading" value="md" /><span>md</span></label>
-            <label><input type="radio" name="reading" value="lg" /><span>lg</span></label>
-            <label><input type="radio" name="reading" value="xl" /><span>xl</span></label>
-            <label><input type="radio" name="reading" value="2xl" /><span>2xl</span></label>
-            <label><input type="radio" name="reading" value="full" /><span>full</span></label>
-          </div>
-        </fieldset>
-        <div class="dialog-actions">
-          <button class="text-button strong" type="submit">Done</button>
+    <dialog class="dialog settings" id="settings-dialog" aria-label="Settings">
+      <form class="settings-body" method="dialog">
+        <nav class="settings-nav" role="tablist" aria-orientation="vertical" aria-label="Settings sections">
+          <button class="settings-tab" id="settings-tab-reading" type="button" role="tab" aria-controls="settings-reading">
+            Reading size
+          </button>
+          <button class="settings-tab" id="settings-tab-mcp" type="button" role="tab" aria-controls="settings-mcp">MCP</button>
+        </nav>
+
+        <div class="settings-main">
+          <section class="settings-panel" id="settings-reading" role="tabpanel" aria-labelledby="settings-tab-reading">
+            <h3 class="setting-label">Reading size</h3>
+            <p class="setting-hint" id="reading-hint">How wide documents are on large screens. Small screens always use the full width.</p>
+            <div class="segmented" id="reading-size" role="radiogroup" aria-label="Reading size" aria-describedby="reading-hint">
+              <label><input type="radio" name="reading" value="sm" /><span>sm</span></label>
+              <label><input type="radio" name="reading" value="md" /><span>md</span></label>
+              <label><input type="radio" name="reading" value="lg" /><span>lg</span></label>
+              <label><input type="radio" name="reading" value="xl" /><span>xl</span></label>
+              <label><input type="radio" name="reading" value="2xl" /><span>2xl</span></label>
+              <label><input type="radio" name="reading" value="full" /><span>full</span></label>
+            </div>
+          </section>
+
+          <section class="settings-panel" id="settings-mcp" role="tabpanel" aria-labelledby="settings-tab-mcp" hidden>
+            <h3 class="setting-label">MCP</h3>
+            <p class="setting-hint">Let AI agents read and write this workspace over the Model Context Protocol.</p>
+            <dl class="mcp-endpoint">
+              <dt>Endpoint</dt>
+              <dd><code id="mcp-url"></code></dd>
+            </dl>
+
+            <h4 class="setting-sublabel">Tokens</h4>
+            <p class="setting-hint">Each agent sends one as a bearer token. A token can read, change, and delete every document and file.</p>
+            <ul class="tokens" id="token-list"></ul>
+            <p class="tokens-empty" id="token-empty" hidden>No tokens yet.</p>
+            <div class="token-new" id="token-new" hidden>
+              <p class="token-new-hint">Copy this token now. It will not be shown again.</p>
+              <div class="token-row">
+                <input class="dialog-input" id="token-value" type="text" readonly aria-label="New token" />
+                <button class="text-button" id="token-copy" type="button">Copy</button>
+              </div>
+            </div>
+            <div class="token-row">
+              <input
+                class="dialog-input plain"
+                id="token-name"
+                type="text"
+                maxlength="64"
+                placeholder="Name, for example claude-desktop"
+                aria-label="New token name"
+                autocomplete="off"
+                autocapitalize="off"
+                spellcheck="false"
+              />
+              <button class="text-button strong" id="token-create" type="button">Create token</button>
+            </div>
+            <p class="dialog-error" id="token-error" role="alert" hidden></p>
+          </section>
         </div>
+        <button class="icon-button settings-close" type="submit" aria-label="Close settings" title="Close">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M6 6l12 12M18 6L6 18" />
+          </svg>
+        </button>
       </form>
     </dialog>
   </body>

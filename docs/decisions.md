@@ -137,10 +137,15 @@ Format: **Context → Decision → Alternatives considered.**
 - **Decision:** Typing `/` at the start of a block or after a space opens a menu of blocks, as in Notion: text, headings 1 to 6, bulleted, numbered, and to-do lists, quote, code block, table, divider, and image. What follows the `/` filters the menu by name or alias (`h2`, `todo`, `hr`); arrows move, Enter or Tab choose, and Escape closes it, leaving the text. Choosing removes the `/` and the filter, then converts the block if it is empty, or inserts a new block below it otherwise. It is one undo step. The menu is not offered in code, links, or table cells. It reuses the toolbar's actions, and to-do items are list items with a checkbox, as in [D-019](#d-019-github-flavored-markdown); Enter in a to-do item starts another one.
 - **Alternatives:** Only the toolbar and markdown autoformat; a menu only on empty blocks.
 
+## D-024: MCP tools follow the HTTP API
+
+- **Context:** Agents edit the same documents as people in the editor, and need to manage the files they upload. [D-018](#d-018-optimistic-concurrency-for-document-updates) and [D-021](#d-021-files-in-folders) left open how much of the HTTP API MCP should mirror.
+- **Decision:** `update_document` accepts an optional `expected_updated_at` and fails with `conflict`, like `PUT /api/documents/<path>`. Besides the v1 catalog, agents get `move_file` and `delete_file`, with the same rules as the UI. Tools are registered explicitly with the SDK ([D-012](#d-012-mcp-via-the-official-sdk-stateless)), and clients discover them with `tools/list`. Tokens are managed from the settings dialog through `/api/tokens`, behind Access.
+- **Alternatives:** Last write wins for agents; Cloudflare Code Mode (`codeMcpServer()` or `openApiMcpServer()` from `@cloudflare/codemode`), which exposes the tools as one `code` tool, or as `search` and `execute`, run in a sandboxed Worker. It was rejected for now because it is experimental, needs Dynamic Workers (Workers Paid plan only), the `agents` package, and `nodejs_compat`, and saves little context with about ten tools. The explicit tools are what it would wrap, so it can be added later.
+
 ---
 
 ## Open questions
 
-- Concurrent edits from MCP: should `update_document` accept `expected_updated_at` like the HTTP API ([D-018](#d-018-optimistic-concurrency-for-document-updates))?
 - MCP: should agents get `move_document` and `move_folder` tools, like the HTTP API ([D-020](#d-020-moving-documents-and-folders))?
 - Backups: how to export D1 (which has FTS5 virtual tables) and R2 on a schedule.

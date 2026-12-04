@@ -1,7 +1,5 @@
 # Architecture
 
-> Status: design phase. This document describes the intended architecture; nothing here is implemented yet.
-
 Trama is a single Cloudflare Worker that serves a small web UI, a JSON API, uploaded files, and an MCP endpoint. Markdown documents and metadata live in D1, file bytes live in R2, and access is gated by Cloudflare Access (humans) or bearer tokens (MCP agents).
 
 ## Components
@@ -47,7 +45,15 @@ flowchart LR
 | `/`, `/d/<path>`, static files | Cloudflare Access | Web UI (editor, viewer, files, token management). `/d/<path>` opens a document if the path ends in `.md`, and a file's page otherwise; it falls back to `index.html`. |
 | `/api/*` | Cloudflare Access + JWT validation in the Worker | JSON API used by the UI. |
 | `/files/<path>` | Cloudflare Access + JWT validation in the Worker | Streams a file's bytes from R2. Markdown embeds images by this URL. See [security.md](security.md#serving-files). |
-| `/mcp` | Bearer token (Access bypass for this path only) | MCP Streamable HTTP endpoint. |
+| `/mcp` | Bearer token (Access bypass for this path only) | MCP Streamable HTTP endpoint. See [mcp.md](mcp.md). |
+
+### Tokens API
+
+| Method and path | Purpose |
+|---|---|
+| `GET /api/tokens` | Lists MCP tokens: `id`, `name`, `created_at`, `created_by`, `last_used_at`, `revoked_at`. Never the hash. |
+| `POST /api/tokens` | Creates a token (`{ name }`). The response includes the plaintext `token`, the only time it is returned. |
+| `DELETE /api/tokens/<id>` | Revokes a token. It stays listed with `revoked_at` set. |
 
 ### Files API
 

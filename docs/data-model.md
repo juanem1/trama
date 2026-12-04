@@ -62,7 +62,7 @@ Files share folders with documents: a folder is a path prefix of either. Moving 
 | Column | Type | Notes |
 |---|---|---|
 | `id` | `TEXT PRIMARY KEY` | |
-| `name` | `TEXT NOT NULL` | Human label, for example `claude-desktop`. |
+| `name` | `TEXT NOT NULL` | Human label, for example `claude-desktop`. 1 to 64 characters, no control characters. |
 | `token_hash` | `TEXT NOT NULL UNIQUE` | Hex SHA-256 of the token. The plaintext is never stored. |
 | `created_at` | `INTEGER NOT NULL` | |
 | `created_by` | `TEXT NOT NULL` | Email of the human who created it. |

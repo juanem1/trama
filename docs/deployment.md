@@ -1,6 +1,6 @@
 # First deployment
 
-This guide deploys the current documents and files workspace to Cloudflare. The MCP server and token management are not implemented yet.
+This guide deploys the workspace and its MCP server to Cloudflare.
 
 ## Requirements
 
@@ -61,3 +61,14 @@ bun run deploy
 In the Cloudflare dashboard, open the deployed `trama` Worker, go to **Settings → Domains & Routes**, and add the hostname as a **Custom Domain**. The domain must belong to a zone in the same Cloudflare account. The Access application configured above should protect this hostname.
 
 Open the hostname in a browser and confirm that Cloudflare Access prompts for authentication before the workspace loads. API and file requests also validate the Access JWT in the Worker.
+
+## 6. Let agents reach MCP
+
+MCP clients cannot log in through Access, so `/mcp` needs its own Access application that lets requests through; the Worker then requires a bearer token.
+
+1. In **Zero Trust → Access → Applications**, add another **Self-hosted** application for the same hostname with the path `mcp`, so it covers only `https://trama.example.com/mcp`.
+2. Give it a single policy with the **Bypass** action and the **Everyone** selector.
+3. In the workspace, open **Settings → Agent tokens**, create a token, and copy it. It is shown only once.
+4. Configure your MCP client with the URL `https://trama.example.com/mcp` and the header `Authorization: Bearer <token>`. See [mcp.md](mcp.md#connecting-a-client).
+
+Check that `https://trama.example.com/mcp` answers `401` without a token instead of redirecting to the Access login, and that the rest of the hostname still asks for a login.

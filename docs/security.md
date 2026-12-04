@@ -1,7 +1,5 @@
 # Security
 
-> Status: design phase. These are requirements for the implementation, not a description of existing code.
-
 Trama is a private workspace for one owner and one or two collaborators. Unauthenticated parties must not be able to read or write anything.
 
 ## Threat model
@@ -36,10 +34,10 @@ Trama is a private workspace for one owner and one or two collaborators. Unauthe
 ## Agent authentication: MCP bearer tokens
 
 - A second Access application covers only the `/mcp` path with a **Bypass** policy, so that non-browser clients can connect.
-- The Worker requires `Authorization: Bearer <token>` on `/mcp`. It never accepts Access cookies or JWTs on this path.
+- The Worker requires `Authorization: Bearer <token>` on `/mcp` and answers `401` with `WWW-Authenticate: Bearer` otherwise. It never accepts Access cookies or JWTs on this path, and `DEV_ACCESS_EMAIL` does not apply to it.
 - Token format: `trama_` followed by 32 random bytes from `crypto.getRandomValues`, encoded as base64url.
 - Storage: only the hex SHA-256 of the token is stored. Because the tokens are high-entropy, a fast hash is enough.
-- Lifecycle: tokens are created and revoked from the UI, which is behind Access. The plaintext is displayed exactly once. Each use updates `last_used_at`.
+- Lifecycle: tokens are created and revoked in **Settings → Agent tokens**, which calls `/api/tokens` behind Access. Each token has a name of up to 64 characters, used in the actor `token:<name>`. The plaintext is displayed exactly once, until the dialog closes. Revoked tokens stay in the database, marked with `revoked_at`, and are hidden in the UI. Each use updates `last_used_at`.
 - An MCP token grants full read/write access to documents and files. There are no scopes in v1.
 
 ## Content safety

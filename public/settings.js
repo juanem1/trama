@@ -1,4 +1,6 @@
-// Settings kept in this browser. For now, only how wide documents are.
+// Settings: how wide documents are (kept in this browser) and agent tokens.
+
+import { forgetNewToken, loadTokens } from "./tokens.js";
 
 const READING_SIZES = ["sm", "md", "lg", "xl", "2xl", "full"];
 const DEFAULT_READING_SIZE = "md";
@@ -6,6 +8,10 @@ const STORAGE_KEY = "trama.readingSize";
 
 const dialog = document.getElementById("settings-dialog");
 const readingSize = document.getElementById("reading-size");
+const tabs = [...dialog.querySelectorAll('[role="tab"]')];
+
+/** The section shown when the dialog opens: the last one used, while the page is open. */
+let currentTab = tabs[0];
 
 function storedReadingSize() {
   try {
@@ -33,11 +39,46 @@ readingSize.addEventListener("change", (event) => {
   }
 });
 
+function selectTab(tab) {
+  currentTab = tab;
+  for (const other of tabs) {
+    const selected = other === tab;
+    other.setAttribute("aria-selected", String(selected));
+    other.tabIndex = selected ? 0 : -1;
+    document.getElementById(other.getAttribute("aria-controls")).hidden = !selected;
+  }
+  if (tab.id === "settings-tab-mcp") {
+    loadTokens();
+  }
+}
+
+for (const tab of tabs) {
+  tab.addEventListener("click", () => selectTab(tab));
+}
+
+// Arrow keys move between sections, as in any tab list; Home and End jump to the ends.
+dialog.querySelector('[role="tablist"]').addEventListener("keydown", (event) => {
+  const index = tabs.indexOf(document.activeElement);
+  if (index === -1) return;
+  let next;
+  if (event.key === "ArrowDown" || event.key === "ArrowRight") next = tabs[(index + 1) % tabs.length];
+  else if (event.key === "ArrowUp" || event.key === "ArrowLeft") next = tabs[(index - 1 + tabs.length) % tabs.length];
+  else if (event.key === "Home") next = tabs[0];
+  else if (event.key === "End") next = tabs[tabs.length - 1];
+  else return;
+  event.preventDefault();
+  selectTab(next);
+  next.focus();
+});
+
 export function openSettings() {
   const size = document.documentElement.dataset.reading;
   for (const input of readingSize.querySelectorAll("input")) {
     input.checked = input.value === size;
   }
+  selectTab(currentTab);
   dialog.showModal();
-  readingSize.querySelector("input:checked")?.focus();
+  currentTab.focus();
 }
+
+dialog.addEventListener("close", forgetNewToken);

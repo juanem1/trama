@@ -4,7 +4,7 @@ A tiny, self-hosted, open-source workspace for markdown notes and files, with ac
 
 ![Trama's Markdown editor showing a sample note, folders, and a tide chart file in the sidebar](docs/images/trama.webp)
 
-> **Status:** pre-alpha. The documentation describes the intended design. Only the documents and files JSON API (`/api/documents`, `/api/files`, `/api/folders`, `/api/search`) and a UI to list, read, edit in place, create, move, rename, and delete documents and files are implemented so far.
+> **Status:** pre-alpha. The JSON API (`/api/documents`, `/api/files`, `/api/folders`, `/api/search`, `/api/tokens`), a UI to list, read, edit in place, create, move, rename, and delete documents and files, agent token management in Settings, and the MCP server at `/mcp` are implemented.
 
 ## Features
 

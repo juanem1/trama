@@ -1205,13 +1205,74 @@ button {
   background: var(--danger);
 }
 
-.setting {
-  margin: 12px 0 0;
+/* Settings: a full-height list of sections beside the one shown. */
+.dialog.settings {
+  width: min(100% - 32px, 640px);
   padding: 0;
+}
+
+.settings-body {
+  display: grid;
+  grid-template-columns: 172px minmax(0, 1fr);
+  min-height: 420px;
+}
+
+.settings-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 20px 12px;
+  border-right: 1px solid var(--rule);
+}
+
+.settings-tab {
+  height: 32px;
+  padding: 0 10px;
   border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: 500 14px var(--ui);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.settings-tab:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.settings-tab[aria-selected="true"] {
+  background: var(--press);
+  color: var(--ink);
+}
+
+.settings-panel[hidden] {
+  display: none;
+}
+
+.settings-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 20px 20px 14px 24px;
+}
+
+/* Lines up with the first section in the list. */
+.settings-panel > .setting-label {
+  line-height: 32px;
+}
+
+/* Changes apply as they are made, so the dialog only needs a way out. */
+.settings-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
 }
 
 .setting-label {
+  margin: 0;
   padding: 0;
   color: var(--ink);
   font-size: 14px;
@@ -1276,6 +1337,119 @@ button {
 
 .text-button.strong.danger:hover {
   background: #8c3731;
+}
+
+.setting-sublabel {
+  margin: 22px 0 0;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.mcp-endpoint {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--paper-2);
+}
+
+.mcp-endpoint dt {
+  flex: none;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.mcp-endpoint dd {
+  min-width: 0;
+  margin: 0;
+  color: var(--ink);
+  font: 13px var(--mono);
+  overflow-wrap: anywhere;
+}
+
+.dialog-input.plain {
+  font-family: var(--ui);
+}
+
+.tokens {
+  margin: 0 0 10px;
+  padding: 0;
+  list-style: none;
+}
+
+.token {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--rule);
+}
+
+.token:last-child {
+  border-bottom: 1px solid var(--rule);
+}
+
+.token-text {
+  display: grid;
+  min-width: 0;
+}
+
+.token-name {
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.token-meta {
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.tokens-empty {
+  margin: 0 0 10px;
+  color: var(--faint);
+  font-size: 13px;
+}
+
+.tokens-empty[hidden],
+.token-new[hidden] {
+  display: none;
+}
+
+.token-new {
+  margin: 0 0 10px;
+  padding: 10px;
+  border-radius: var(--radius);
+  background: var(--selection);
+}
+
+.token-new-hint {
+  margin: 0 0 8px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.token-row {
+  display: flex;
+  gap: 6px;
+}
+
+.token-row .dialog-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.token-row .text-button {
+  flex: none;
+  height: var(--control);
+  padding: 0 14px;
+  border-radius: var(--radius);
 }
 
 .text-button:disabled {
@@ -1346,6 +1520,27 @@ button {
 
   .raw {
     width: min(100% - 32px, var(--measure));
+  }
+
+  .settings-body {
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 0;
+  }
+
+  .settings-nav {
+    flex-direction: row;
+    padding: 12px 56px 12px 12px;
+    border-right: 0;
+    border-bottom: 1px solid var(--rule);
+  }
+
+  .settings-tab {
+    flex: 1;
+    text-align: center;
+  }
+
+  .settings-main {
+    padding: 16px 16px 14px;
   }
 }
 

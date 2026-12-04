@@ -1,6 +1,7 @@
 import { handleApi } from "./api/documents";
 import { handleFileContent } from "./api/files";
 import { HttpError, errorResponse, withSecurityHeaders } from "./http";
+import { handleMcp } from "./mcp/handler";
 
 async function route(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
@@ -9,6 +10,9 @@ async function route(request: Request, env: Env): Promise<Response> {
   }
   if (url.pathname.startsWith("/files/")) {
     return handleFileContent(request, env, url);
+  }
+  if (url.pathname === "/mcp") {
+    return handleMcp(request, env, url);
   }
   throw new HttpError(404, "not_found", "Not found");
 }

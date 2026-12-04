@@ -1,5 +1,6 @@
 import { verifyAccess } from "../auth/access";
 import { handleFilesApi } from "./files";
+import { handleTokensApi } from "./tokens";
 import { HttpError, assertSameOrigin, json, methodNotAllowed, noContent, readJsonBody } from "../http";
 import {
   MAX_CONTENT_BYTES,
@@ -161,6 +162,9 @@ export async function handleApi(request: Request, env: Env, url: URL): Promise<R
   }
   if (url.pathname === "/api/files" || url.pathname.startsWith("/api/files/")) {
     return handleFilesApi(request, env, url, actor);
+  }
+  if (url.pathname === "/api/tokens" || url.pathname.startsWith("/api/tokens/")) {
+    return handleTokensApi(request, env, url, actor);
   }
   throw notFound();
 }
