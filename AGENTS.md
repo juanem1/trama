@@ -7,7 +7,6 @@ Trama is a small, private markdown and file workspace with an MCP server. It run
 ## Ground rules
 
 - **Keep changes minimal and surgical.** Implement exactly what is asked. Do not add unrequested features, refactors, or docs.
-- **Respect the decisions.** Read [docs/decisions.md](docs/decisions.md) before proposing architectural changes. If a decision changes, add a new entry that supersedes the old one.
 
 ## Documentation
 
@@ -22,7 +21,8 @@ Trama is a small, private markdown and file workspace with an MCP server. It run
 - Allowed today:
   - Runtime: `@modelcontextprotocol/sdk`, `zod`, `marked` (browser only, vendored into `public/vendor/` with `bun run vendor`).
   - Dev: `wrangler`, `typescript`.
-- Any new dependency must be justified with a new entry in `docs/decisions.md`.
+  - Desktop app (`desktop/`): Rust crates `tauri`, `tauri-plugin-dialog`, `serde`, `serde_json`, `sha2`, `ureq` (with `native-tls`, the macOS TLS stack), `notify`, `keyring`, `percent-encoding`, `libc`; dev `@tauri-apps/cli`.
+- Any new dependency must be justified and added to this list.
 - Use **Bun** for package management and scripts (`bun install`, `bun add`, `bun test`, `bunx`). Never use npm, yarn, or pnpm.
 
 ## Runtime
@@ -49,6 +49,7 @@ src/          Worker source (router, auth, api, mcp, storage)
 public/       Static assets (UI)
 migrations/   D1 SQL migrations
 docs/         Documentation
+desktop/      macOS app (Tauri): embeds public/ unchanged
 ```
 
 ## Commands
@@ -63,3 +64,8 @@ docs/         Documentation
 | `bun run db:migrate:local` | Apply D1 migrations to the local database. |
 | `bun run db:migrate:remote` | Apply D1 migrations to the remote database, using `wrangler.local.jsonc` (see [deployment.md](docs/deployment.md)). |
 | `bun run deploy` | Deploy the Worker, using `wrangler.local.jsonc`. |
+| `cd desktop && bun run dev` | Run the macOS app in development. Needs Rust (`rustup`). |
+| `cd desktop && bun run build` | Build `Trama.app` and a `.dmg` (unsigned) in `desktop/src-tauri/target/release/bundle/`. |
+| `cd desktop && bun run test` | Run the desktop app's Rust tests. The sync tests against a server are `#[ignore]`d; see `desktop/src-tauri/tests/sync_integration.rs`. |
+
+If the UI in `public/` changes the endpoints it calls, update the desktop app's local API (`desktop/src-tauri/src/local_api/`) in the same change.

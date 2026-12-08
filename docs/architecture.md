@@ -65,7 +65,7 @@ flowchart LR
 | `DELETE /api/files/<path>` | Deletes a file. |
 | `POST /api/files/move` | Moves or renames a file (`{ from, to }`). |
 
-`POST /api/folders/move` moves documents and files together. See [D-021](decisions.md#d-021-files-in-folders).
+`POST /api/folders/move` moves documents and files together.
 
 ## Request flows
 
@@ -85,14 +85,31 @@ flowchart LR
 ## Rendering
 
 - Markdown is stored and transferred raw. The API and MCP never return HTML.
-- The browser parses markdown with `marked` (lexer only, with GitHub Flavored Markdown: tables, task lists, strikethrough, and autolinks) and builds the DOM from its tokens. Raw HTML is never rendered, and link and image URLs are sanitized. See [security.md](security.md), [D-016](decisions.md#d-016-marked-as-the-markdown-parser), and [D-019](decisions.md#d-019-github-flavored-markdown).
-- The rendered document is edited in place and serialized back to markdown. See [D-017](decisions.md#d-017-wysiwyg-editing-with-canonical-markdown).
+- The browser parses markdown with `marked` (lexer only, with GitHub Flavored Markdown: tables, task lists, strikethrough, and autolinks) and builds the DOM from its tokens. Raw HTML is never rendered, and link and image URLs are sanitized. See [security.md](security.md).
+- The rendered document is edited in place and serialized back to markdown.
 
 ## Runtime vs tooling
 
 - **Runtime:** Cloudflare Workers (`workerd`). Bun APIs (`Bun.*`) are **not** available at runtime. Use Web Platform APIs (Fetch, WebCrypto, Streams).
 - **Tooling:** Bun is the package manager, test runner, and script runner. `wrangler` handles local dev, D1 migrations, type generation, and deploys.
-- **Frontend:** plain ES modules in `public/`, with no build step. Workers Static Assets serves them directly, in single-page application mode, and the Worker runs first only for `/api/*`, `/files/*`, and `/mcp`. See [D-014](decisions.md#d-014-plain-js-modules-for-the-frontend-no-build-step).
+- **Frontend:** plain ES modules in `public/`, with no build step. Workers Static Assets serves them directly, in single-page application mode, and the Worker runs first only for `/api/*`, `/files/*`, and `/mcp`.
+
+## Desktop app (macOS)
+
+`desktop/` is a Tauri app that runs the same UI on a local folder, offline, and syncs the folder with the server. It changes nothing in the Worker or in `public/`.
+
+```mermaid
+flowchart LR
+    UI[UI from public/] -->|trama://localhost| L[Local API in Rust]
+    L --> F[(Local folder)]
+    W[Watcher, 30 s poll] --> S[Sync engine]
+    S --> F
+    S -->|cf-access-token + Origin| A[Cloudflare Access] --> WK[Worker]
+```
+
+- The UI calls the same API paths; the app answers them from the folder. Documents are `.md` files, files are everything else, and a document's `updated_at` is its file's modification time.
+- Signing in opens the server's Access login in a window; the app keeps the Access token in the Keychain.
+- Sync compares the folder and the server with the state of the last sync. Changes on one side are copied to the other; changes on both keep the server's version and a dated conflict copy of the local one.
 
 ## Tentative repository layout
 
@@ -101,4 +118,5 @@ src/          Worker source (router, auth, api, mcp, storage)
 public/       Static assets served by Workers Static Assets
 migrations/   D1 SQL migrations
 docs/         Documentation (this folder)
+desktop/      macOS app (Tauri + Rust): local API, sync engine, onboarding
 ```

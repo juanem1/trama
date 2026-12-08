@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Trama</title>
+    <link rel="stylesheet" href="/_desktop/onboarding.css" />
+    <script type="module" src="/_desktop/onboarding.js"></script>
+  </head>
+  <body>
+    <main>
+      <h1>Trama</h1>
+
+      <section id="setup" hidden>
+        <p class="lead">Work in a folder on this Mac and keep it in sync with your Trama server.</p>
+        <form id="setup-form" novalidate>
+          <label for="server">Server URL</label>
+          <input id="server" type="url" placeholder="https://trama.example.com" autocomplete="url" required />
+
+          <label for="choose">Folder</label>
+          <div class="row">
+            <output id="folder" class="folder">No folder chosen</output>
+            <button type="button" id="choose">Choose…</button>
+          </div>
+
+          <p id="setup-error" class="error" role="alert" hidden></p>
+          <div class="actions">
+            <button type="button" id="cancel" class="quiet" hidden>Cancel</button>
+            <button type="submit" class="primary">Continue</button>
+          </div>
+        </form>
+      </section>
+
+      <section id="waiting" hidden>
+        <p id="waiting-text" class="lead"></p>
+        <p id="status" class="status"></p>
+        <div class="actions">
+          <button type="button" id="sign-in" class="primary">Sign in</button>
+        </div>
+        <p class="links">
+          <a href="/">Open the folder without syncing</a>
+          <button type="button" id="change" class="link">Change server or folder</button>
+        </p>
+      </section>
+    </main>
+  </body>
+</html>

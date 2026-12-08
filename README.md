@@ -25,7 +25,7 @@ A tiny, self-hosted, open-source workspace for markdown notes and files, with ac
 | Auth | Cloudflare Access (humans), bearer tokens (MCP) |
 | Tooling | Bun + Wrangler |
 
-Trama aims for as few dependencies as possible: Web Platform APIs and small in-house code before packages. See [decisions.md](docs/decisions.md#d-003-minimal-dependencies).
+Trama aims for as few dependencies as possible: Web Platform APIs and small in-house code before packages.
 
 ## Documentation
 
@@ -38,7 +38,6 @@ All documentation lives in [`docs/`](docs/):
 | [Security](docs/security.md) | Threat model, Cloudflare Access, MCP tokens, content safety, and headers. |
 | [Deployment](docs/deployment.md) | Cloudflare setup and steps for the first deployment. |
 | [MCP server](docs/mcp.md) | Transport, authentication, and the tool catalog for agents. |
-| [Decision log](docs/decisions.md) | Why things are the way they are, plus open questions. |
 
 Contributors and coding agents should also read [AGENTS.md](AGENTS.md).
 
