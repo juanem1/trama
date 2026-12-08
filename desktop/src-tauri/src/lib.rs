@@ -168,6 +168,7 @@ pub fn run() {
                 status_item: Mutex::new(None),
                 sign_in_prompted: AtomicBool::new(false),
                 connected: AtomicBool::new(false),
+                syncing: AtomicBool::new(false),
             });
             app.manage(state.clone());
 

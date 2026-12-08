@@ -86,11 +86,33 @@ fn route(state: &Arc<AppState>, req: &Req) -> Resp {
     if req.method != "GET" && req.method != "HEAD" {
         return Resp::method_not_allowed(&["GET", "HEAD"]);
     }
+    if path == "/config.js" {
+        return config_script();
+    }
     // Static files from `public/`, embedded in the binary. Unknown paths get `index.html`.
     match state.app.asset_resolver().get(path.to_string()) {
         Some(asset) => Resp::new(200, &asset.mime_type, asset.bytes),
         None => Resp::error(&ApiError::not_found()),
     }
+}
+
+/// Unset or any value shows a section; "false" or "0" hides it.
+fn shown(value: Option<&str>) -> bool {
+    !matches!(value.map(|v| v.trim().to_ascii_lowercase()).as_deref(), Some("false" | "0"))
+}
+
+/// `/config.js`: the settings sections the UI shows, from the `DESKTOP_SETTINGS_*` variables
+/// of the repository's `.env` when the app was built.
+fn config_script() -> Resp {
+    let config = json!({
+        "settings": {
+            "reading": shown(option_env!("DESKTOP_SETTINGS_READING")),
+            "sync": shown(option_env!("DESKTOP_SETTINGS_SYNC")),
+        }
+    });
+    let mut resp = Resp::new(200, "text/javascript; charset=utf-8", format!("export default {config};\n"));
+    resp.headers.push(("Cache-Control", "no-store".into()));
+    resp
 }
 
 /// MCP tokens live on the server: pass `/api/tokens` through.

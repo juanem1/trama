@@ -8,10 +8,11 @@ use serde_json::json;
 use tauri_plugin_dialog::DialogExt;
 
 use crate::app::AppState;
-use crate::config::{normalize_server, Config};
+use crate::config::{normalize_server, Config, SyncOptions, MAX_INTERVAL_SECS, MIN_INTERVAL_SECS};
 use crate::http::{decode_component, parse_json_object, string_field, Req, Resp};
 use crate::local_api::io_error;
 use crate::paths::{validate_file_path, ApiError};
+use crate::sync::scheduler::Trigger;
 use crate::workspace::Workspace;
 
 const HTML: &str = include_str!("onboarding/index.html");
@@ -46,6 +47,7 @@ fn route(state: &Arc<AppState>, req: &Req) -> Result<Resp, ApiError> {
                     "signed_out": config.as_ref().is_some_and(|c| c.signed_out),
                     "connected": config.as_ref().is_some_and(|c| !c.signed_out) && state.connected.load(std::sync::atomic::Ordering::SeqCst),
                     "status": state.status(),
+                    "syncing": state.syncing.load(std::sync::atomic::Ordering::SeqCst),
                 }),
                 200,
             ))
@@ -68,8 +70,55 @@ fn route(state: &Arc<AppState>, req: &Req) -> Result<Resp, ApiError> {
             crate::auth::open_login(state);
             Ok(Resp::no_content())
         }
+        ("GET", "/_desktop/sync-settings") => {
+            let config = state.config().ok_or_else(not_configured)?;
+            Ok(Resp::json(&json!(config.sync), 200))
+        }
+        ("POST", "/_desktop/sync-settings") => save_sync_settings(state, req),
+        ("POST", "/_desktop/sync-now") => {
+            state.config().ok_or_else(not_configured)?;
+            state.trigger(Trigger::Now);
+            Ok(Resp::no_content())
+        }
         _ => Err(ApiError::not_found()),
     }
+}
+
+fn not_configured() -> ApiError {
+    ApiError::new(503, "not_configured", "Choose a server and a folder first")
+}
+
+fn bool_field(body: &serde_json::Map<String, serde_json::Value>, name: &str) -> Result<bool, ApiError> {
+    body.get(name)
+        .and_then(|v| v.as_bool())
+        .ok_or_else(|| ApiError::bad_request("invalid_sync_settings", format!("{name} must be true or false")))
+}
+
+fn save_sync_settings(state: &Arc<AppState>, req: &Req) -> Result<Resp, ApiError> {
+    let body = parse_json_object(&req.body)?;
+    let interval_secs = body
+        .get("interval_secs")
+        .and_then(|v| v.as_u64())
+        .filter(|secs| (MIN_INTERVAL_SECS..=MAX_INTERVAL_SECS).contains(secs))
+        .ok_or_else(|| {
+            ApiError::bad_request(
+                "invalid_interval",
+                format!("The interval must be between {MIN_INTERVAL_SECS} and {MAX_INTERVAL_SECS} seconds"),
+            )
+        })?;
+    let sync = SyncOptions {
+        manual: bool_field(&body, "manual")?,
+        interval_secs,
+        on_change: bool_field(&body, "on_change")?,
+    };
+
+    let previous = state.config().ok_or_else(not_configured)?;
+    if previous.sync != sync {
+        state.update_config(|c| c.sync = sync);
+        let state = state.clone();
+        thread::spawn(move || state.restart_scheduler());
+    }
+    Ok(Resp::json(&json!(sync), 200))
 }
 
 /// The workspace path of a `/files/<path>` URL path.
@@ -128,9 +177,10 @@ fn setup(state: &Arc<AppState>, req: &Req) -> Result<Resp, ApiError> {
     let previous = state.config();
     let unchanged = previous.as_ref().is_some_and(|c| c.server == server && c.folder == folder);
     if !unchanged {
+        let sync = previous.as_ref().map(|c| c.sync).unwrap_or_default();
         let email = previous.filter(|c| c.server == server).and_then(|c| c.email);
         state
-            .set_config(Config { server: server.clone(), folder, signed_out: false, email })
+            .set_config(Config { server: server.clone(), folder, signed_out: false, email, sync })
             .map_err(|e| ApiError::new(500, "internal_error", e.to_string()))?;
         state.set_token(crate::auth::load_token(&server));
     } else {

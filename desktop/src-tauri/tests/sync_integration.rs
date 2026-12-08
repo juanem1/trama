@@ -1,5 +1,5 @@
 //! End-to-end sync tests against a running Trama server in local development mode
-//! (`DEV_ACCESS_EMAIL` set). Run with:
+//! (`WEB_DEV_ACCESS_EMAIL` set). Run with:
 //!
 //! ```sh
 //! TRAMA_TEST_SERVER=http://127.0.0.1:8799 cargo test --test sync_integration -- --ignored
@@ -54,7 +54,7 @@ impl Side {
 #[ignore]
 fn two_folders_converge_through_the_server() {
     let remote = Remote::new(&server(), None);
-    remote.probe().expect("server reachable without a token (DEV_ACCESS_EMAIL)");
+    remote.probe().expect("server reachable without a token (WEB_DEV_ACCESS_EMAIL)");
     assert!(remote.list_documents().unwrap().is_empty(), "the server must start empty");
 
     let a = Side::new("a");

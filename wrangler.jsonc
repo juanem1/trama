@@ -10,14 +10,17 @@
     "ACCESS_TEAM_DOMAIN": "",
     // Application Audience (AUD) tag of the Access application.
     "ACCESS_AUD": "",
-    // Local development only. Set it in .dev.vars to skip Access on localhost.
+    // Local development only. Set it in .env to skip Access on localhost.
     // Leave it empty here: any other host fails closed when it is set.
-    "DEV_ACCESS_EMAIL": ""
+    "WEB_DEV_ACCESS_EMAIL": "",
+    // Settings sections. Set them in .env; `bun run deploy` sends them with --var.
+    "WEB_SETTINGS_READING": "",
+    "WEB_SETTINGS_MCP": ""
   },
   "assets": {
     "directory": "public",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/files/*", "/mcp"]
+    "run_worker_first": ["/api/*", "/files/*", "/mcp", "/config.js"]
   },
   "r2_buckets": [
     {

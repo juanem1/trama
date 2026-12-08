@@ -85,11 +85,11 @@ async function getSigningKey(teamDomain: string, kid: string): Promise<CryptoKey
  * Throws a 401 HttpError if the token is missing or invalid.
  */
 export async function verifyAccess(request: Request, env: Env): Promise<string> {
-  const devEmail = (env.DEV_ACCESS_EMAIL ?? "").trim();
+  const devEmail = (env.WEB_DEV_ACCESS_EMAIL ?? "").trim();
   if (devEmail) {
     const hostname = new URL(request.url).hostname;
     if (hostname !== "localhost" && hostname !== "127.0.0.1") {
-      throw new HttpError(500, "server_misconfigured", "DEV_ACCESS_EMAIL must not be set outside local development");
+      throw new HttpError(500, "server_misconfigured", "WEB_DEV_ACCESS_EMAIL must not be set outside local development");
     }
     return devEmail;
   }

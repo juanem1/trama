@@ -46,6 +46,7 @@ flowchart LR
 | `/api/*` | Cloudflare Access + JWT validation in the Worker | JSON API used by the UI. |
 | `/files/<path>` | Cloudflare Access + JWT validation in the Worker | Streams a file's bytes from R2. Markdown embeds images by this URL. See [security.md](security.md#serving-files). |
 | `/mcp` | Bearer token (Access bypass for this path only) | MCP Streamable HTTP endpoint. See [mcp.md](mcp.md). |
+| `/config.js` | Cloudflare Access | ES module with the Settings sections the UI shows, from the `WEB_SETTINGS_*` variables. See [deployment.md](deployment.md#settings-sections). |
 
 ### Tokens API
 
@@ -92,7 +93,7 @@ flowchart LR
 
 - **Runtime:** Cloudflare Workers (`workerd`). Bun APIs (`Bun.*`) are **not** available at runtime. Use Web Platform APIs (Fetch, WebCrypto, Streams).
 - **Tooling:** Bun is the package manager, test runner, and script runner. `wrangler` handles local dev, D1 migrations, type generation, and deploys.
-- **Frontend:** plain ES modules in `public/`, with no build step. Workers Static Assets serves them directly, in single-page application mode, and the Worker runs first only for `/api/*`, `/files/*`, and `/mcp`.
+- **Frontend:** plain ES modules in `public/`, with no build step. Workers Static Assets serves them directly, in single-page application mode, and the Worker runs first only for `/api/*`, `/files/*`, `/mcp`, and `/config.js`.
 
 ## Desktop app (macOS)
 
@@ -102,13 +103,15 @@ flowchart LR
 flowchart LR
     UI[UI from public/] -->|trama://localhost| L[Local API in Rust]
     L --> F[(Local folder)]
-    W[Watcher, 30 s poll] --> S[Sync engine]
+    W[Watcher, poll] --> S[Sync engine]
     S --> F
     S -->|cf-access-token + Origin| A[Cloudflare Access] --> WK[Worker]
 ```
 
 - The UI calls the same API paths; the app answers them from the folder. Documents are `.md` files, files are everything else, and a document's `updated_at` is its file's modification time.
 - Signing in opens the server's Access login in a window; the app keeps the Access token in the Keychain.
+- The app answers `/config.js` with the `DESKTOP_SETTINGS_*` variables it was built with: its Settings show Sync instead of MCP.
+- Sync runs on start, a moment after files change, on a timer (30 seconds by default), when the window gains focus, and on **Sync Now**. **Settings → Sync** changes the timer, turns off syncing on changes, or switches to manual: only Sync Now, from the menu or from a button next to the sync status in the top bar. The choice is saved in the app's `config.json` through `/_desktop/sync-settings`.
 - Sync compares the folder and the server with the state of the last sync. Changes on one side are copied to the other; changes on both keep the server's version and a dated conflict copy of the local one.
 
 ## Tentative repository layout
@@ -117,6 +120,7 @@ flowchart LR
 src/          Worker source (router, auth, api, mcp, storage)
 public/       Static assets served by Workers Static Assets
 migrations/   D1 SQL migrations
+scripts/      Tooling run with Bun (deploy)
 docs/         Documentation (this folder)
 desktop/      macOS app (Tauri + Rust): local API, sync engine, onboarding
 ```

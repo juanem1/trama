@@ -1,5 +1,7 @@
-//! Decides when to sync: on start, on changes in the folder (debounced), every 30 seconds, when
-//! the window gains focus, and on demand. Cycles never overlap: they all run on one thread.
+//! Decides when to sync: on start, on changes in the folder (debounced), on a timer (30 seconds
+//! by default), when the window gains focus, and on demand. The Sync settings change the timer,
+//! turn off syncing on changes, or switch to manual: only on demand. Cycles never overlap: they
+//! all run on one thread.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
@@ -10,10 +12,10 @@ use std::time::{Duration, Instant, SystemTime};
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 
 use super::engine::{Engine, Report, SyncError};
+use crate::config::SyncOptions;
 use crate::remote::Remote;
 use crate::workspace::Workspace;
 
-const POLL: Duration = Duration::from_secs(30);
 const DEBOUNCE: Duration = Duration::from_millis(1500);
 const FOCUS_MIN_INTERVAL: Duration = Duration::from_secs(10);
 
@@ -42,6 +44,7 @@ pub struct Settings {
     pub origin: String,
     pub state_file: PathBuf,
     pub lock: Arc<Mutex<()>>,
+    pub options: SyncOptions,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,51 +72,43 @@ impl Scheduler {
     pub fn start(settings: Settings, host: Arc<dyn Host>) -> Self {
         let (tx, rx) = mpsc::channel();
 
-        let root = settings.folder.canonicalize().unwrap_or_else(|_| settings.folder.clone());
-        let watch_tx = tx.clone();
-        let watch_root = root.clone();
-        let watcher = notify::recommended_watcher(move |result: notify::Result<notify::Event>| {
-            let Ok(event) = result else { return };
-            if matches!(event.kind, EventKind::Access(_)) {
-                return;
-            }
-            if event.paths.iter().any(|p| !is_hidden(&watch_root, p)) {
-                let _ = watch_tx.send(Trigger::Changed);
-            }
-        })
-        .and_then(|mut watcher| watcher.watch(&root, RecursiveMode::Recursive).map(|_| watcher));
-        let watcher = match watcher {
-            Ok(watcher) => Some(watcher),
-            Err(error) => {
-                eprintln!("trama: cannot watch {}: {error}", root.display());
-                None
-            }
+        let options = settings.options;
+        let watcher = if options.manual || !options.on_change {
+            None
+        } else {
+            watch(&settings.folder, tx.clone())
         };
+        let poll = (!options.manual).then(|| Duration::from_secs(options.interval_secs));
 
         let thread = thread::spawn(move || {
-            let mut next_poll = Instant::now();
+            // Manual mode does not sync on start either.
+            let mut next_poll = poll.map(|_| Instant::now());
             let mut pending: Option<Instant> = None;
             let mut last_run: Option<Instant> = None;
             loop {
-                let deadline = pending.map_or(next_poll, |p| p.min(next_poll));
-                let trigger = rx.recv_timeout(deadline.saturating_duration_since(Instant::now()));
+                let deadline = pending.into_iter().chain(next_poll).min();
+                let trigger = match deadline {
+                    Some(deadline) => rx.recv_timeout(deadline.saturating_duration_since(Instant::now())),
+                    None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                };
                 match trigger {
                     Ok(Trigger::Stop) | Err(RecvTimeoutError::Disconnected) => break,
                     Ok(Trigger::Changed) => {
                         pending = Some(Instant::now() + DEBOUNCE);
                         continue;
                     }
+                    Ok(Trigger::Focus) if options.manual => continue,
                     Ok(Trigger::Focus) if last_run.is_some_and(|t| t.elapsed() < FOCUS_MIN_INTERVAL) => continue,
                     Ok(Trigger::Now | Trigger::Focus) => {}
                     Err(RecvTimeoutError::Timeout) => {
-                        if Instant::now() < pending.map_or(next_poll, |p| p.min(next_poll)) {
+                        if deadline.is_some_and(|d| Instant::now() < d) {
                             continue;
                         }
                     }
                 }
                 let report = run_cycle(&settings, host.as_ref());
                 last_run = Some(Instant::now());
-                next_poll = Instant::now() + POLL;
+                next_poll = poll.map(|p| Instant::now() + p);
                 // Conflict copies are new local files: upload them right away.
                 pending = report.filter(|r| r.conflicts > 0).map(|_| Instant::now() + DEBOUNCE);
             }
@@ -124,6 +119,29 @@ impl Scheduler {
 
     pub fn trigger(&self, trigger: Trigger) {
         let _ = self.tx.send(trigger);
+    }
+}
+
+/// Sends `Trigger::Changed` on changes in the folder, except in hidden files and folders.
+fn watch(folder: &Path, tx: Sender<Trigger>) -> Option<RecommendedWatcher> {
+    let root = folder.canonicalize().unwrap_or_else(|_| folder.to_path_buf());
+    let watch_root = root.clone();
+    let watcher = notify::recommended_watcher(move |result: notify::Result<notify::Event>| {
+        let Ok(event) = result else { return };
+        if matches!(event.kind, EventKind::Access(_)) {
+            return;
+        }
+        if event.paths.iter().any(|p| !is_hidden(&watch_root, p)) {
+            let _ = tx.send(Trigger::Changed);
+        }
+    })
+    .and_then(|mut watcher| watcher.watch(&root, RecursiveMode::Recursive).map(|_| watcher));
+    match watcher {
+        Ok(watcher) => Some(watcher),
+        Err(error) => {
+            eprintln!("trama: cannot watch {}: {error}", root.display());
+            None
+        }
     }
 }
 

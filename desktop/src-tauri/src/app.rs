@@ -29,6 +29,8 @@ pub struct AppState {
     pub sign_in_prompted: AtomicBool,
     /// The server accepted the current credentials (or needs none, as a local development server).
     pub connected: AtomicBool,
+    /// A sync cycle is running.
+    pub syncing: AtomicBool,
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -110,6 +112,7 @@ impl AppState {
             origin: config.server.clone(),
             state_file: self.data_dir.join("sync-state.json"),
             lock: self.lock.clone(),
+            options: config.sync,
         };
         let host: Arc<dyn Host> = Arc::new(AppHost(Arc::downgrade(self)));
         *locked(&self.scheduler) = Some(Scheduler::start(settings, host));
@@ -124,13 +127,14 @@ impl AppState {
         }
     }
 
-    fn show_status(&self, text: String) {
+    fn show_status(&self, text: String, syncing: bool) {
         *locked(&self.status) = text.clone();
+        self.syncing.store(syncing, Ordering::SeqCst);
         if let Some(item) = locked(&self.status_item).as_ref() {
             let _ = item.set_text(&text);
         }
         if let Some(window) = self.app.get_webview_window(MAIN) {
-            let detail = serde_json::Value::String(text);
+            let detail = serde_json::json!({ "text": text, "syncing": syncing });
             let _ = window.eval(format!(
                 "window.dispatchEvent(new CustomEvent(\"trama:sync-status\", {{ detail: {detail} }}))"
             ));
@@ -151,7 +155,7 @@ impl Host for AppHost {
 
     fn set_status(&self, status: Status) {
         let Some(state) = self.0.upgrade() else { return };
-        state.show_status(describe(&status));
+        state.show_status(describe(&status), matches!(status, Status::Syncing));
         match status {
             Status::SignInRequired => {
                 state.connected.store(false, Ordering::SeqCst);

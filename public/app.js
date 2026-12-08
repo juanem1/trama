@@ -1413,22 +1413,52 @@ window.addEventListener("drop", (event) => {
 
 // ----------------------------------------------------------- desktop sync
 
-/** The desktop app has no title bar, so its sync status is shown in the top bar. */
+/**
+ * The desktop app has no title bar, so its sync status is shown in the top bar. In manual
+ * mode, a button next to it syncs on demand.
+ */
 function watchSyncStatus() {
   let pushed = false;
+  let syncing = false;
+  const syncNow = document.getElementById("sync-now");
   const show = (text) => {
     syncStatus.textContent = text;
     syncStatus.hidden = !text;
   };
+  const setSyncing = (value) => {
+    syncing = value;
+    syncNow.disabled = value;
+    syncNow.setAttribute("aria-busy", String(value));
+  };
+  const setManual = (manual) => {
+    syncNow.hidden = !manual;
+  };
   window.addEventListener("trama:sync-status", (event) => {
     pushed = true;
-    show(String(event.detail ?? ""));
+    show(String(event.detail?.text ?? ""));
+    setSyncing(event.detail?.syncing === true);
+  });
+  window.addEventListener("trama:sync-settings", (event) => setManual(event.detail?.manual === true));
+  syncNow.addEventListener("click", () => {
+    if (syncing) return;
+    setSyncing(true);
+    fetch("/_desktop/sync-now", { method: "POST" })
+      .then((response) => {
+        if (!response.ok) setSyncing(false);
+      })
+      .catch(() => setSyncing(false));
   });
   fetch("/_desktop/state")
     .then((response) => (response.ok ? response.json() : null))
     .then((state) => {
-      if (!pushed && typeof state?.status === "string") show(state.status);
+      if (pushed) return;
+      if (typeof state?.status === "string") show(state.status);
+      setSyncing(state?.syncing === true);
     })
+    .catch(() => {});
+  fetch("/_desktop/sync-settings")
+    .then((response) => (response.ok ? response.json() : null))
+    .then((settings) => setManual(settings?.manual === true))
     .catch(() => {});
 }
 

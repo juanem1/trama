@@ -27,14 +27,14 @@ Trama is a private workspace for one owner and one or two collaborators. Unauthe
 
 ### Local development bypass
 
-- `DEV_ACCESS_EMAIL` exists only for `wrangler dev`. Set it in `.dev.vars`, never in `wrangler.jsonc` or in production.
+- `WEB_DEV_ACCESS_EMAIL` exists only for `wrangler dev`. Set it in `.env`, never in `wrangler.jsonc` or in production. `bun run deploy` never sends it.
 - When it is set, requests to `localhost` or `127.0.0.1` skip the JWT check and use that email as the actor. For any other host, the Worker fails closed with `500 server_misconfigured`.
 - It never applies to `/mcp`.
 
 ## Agent authentication: MCP bearer tokens
 
 - A second Access application covers only the `/mcp` path with a **Bypass** policy, so that non-browser clients can connect.
-- The Worker requires `Authorization: Bearer <token>` on `/mcp` and answers `401` with `WWW-Authenticate: Bearer` otherwise. It never accepts Access cookies or JWTs on this path, and `DEV_ACCESS_EMAIL` does not apply to it.
+- The Worker requires `Authorization: Bearer <token>` on `/mcp` and answers `401` with `WWW-Authenticate: Bearer` otherwise. It never accepts Access cookies or JWTs on this path, and `WEB_DEV_ACCESS_EMAIL` does not apply to it.
 - Token format: `trama_` followed by 32 random bytes from `crypto.getRandomValues`, encoded as base64url.
 - Storage: only the hex SHA-256 of the token is stored. Because the tokens are high-entropy, a fast hash is enough.
 - Lifecycle: tokens are created and revoked in **Settings → Agent tokens**, which calls `/api/tokens` behind Access. Each token has a name of up to 64 characters, used in the actor `token:<name>`. The plaintext is displayed exactly once, until the dialog closes. Revoked tokens stay in the database, marked with `revoked_at`, and are hidden in the UI. Each use updates `last_used_at`.
@@ -79,4 +79,4 @@ Referrer-Policy: no-referrer
 ## Secrets and configuration
 
 - The Worker needs no shared secrets for authentication. The Access AUD tag and team domain are public identifiers.
-- Never commit `.dev.vars`, tokens, or account IDs that are not meant to be public.
+- Never commit `.env`, tokens, or account IDs that are not meant to be public.

@@ -1,5 +1,8 @@
-// Settings: how wide documents are (kept in this browser) and agent tokens.
+// Settings: how wide documents are (kept in this browser), agent tokens, and when the desktop
+// app syncs. Each platform's `/config.js` lists the sections it shows.
 
+import config from "/config.js";
+import { loadSyncSettings } from "./sync.js";
 import { forgetNewToken, loadTokens } from "./tokens.js";
 
 const READING_SIZES = ["sm", "md", "lg", "xl", "2xl", "full"];
@@ -8,7 +11,16 @@ const STORAGE_KEY = "trama.readingSize";
 
 const dialog = document.getElementById("settings-dialog");
 const readingSize = document.getElementById("reading-size");
-const tabs = [...dialog.querySelectorAll('[role="tab"]')];
+const tabs = [...dialog.querySelectorAll('[role="tab"]')].filter((tab) => {
+  const shown = config.settings?.[tab.dataset.setting] === true;
+  if (!shown) {
+    tab.hidden = true;
+    document.getElementById(tab.getAttribute("aria-controls")).hidden = true;
+  }
+  return shown;
+});
+
+document.getElementById("settings").hidden = tabs.length === 0;
 
 /** The section shown when the dialog opens: the last one used, while the page is open. */
 let currentTab = tabs[0];
@@ -49,6 +61,8 @@ function selectTab(tab) {
   }
   if (tab.id === "settings-tab-mcp") {
     loadTokens();
+  } else if (tab.id === "settings-tab-sync") {
+    loadSyncSettings();
   }
 }
 

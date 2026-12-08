@@ -1,5 +1,6 @@
 import { handleApi } from "./api/documents";
 import { handleFileContent } from "./api/files";
+import { handleConfig } from "./config";
 import { HttpError, errorResponse, withSecurityHeaders } from "./http";
 import { handleMcp } from "./mcp/handler";
 
@@ -13,6 +14,9 @@ async function route(request: Request, env: Env): Promise<Response> {
   }
   if (url.pathname === "/mcp") {
     return handleMcp(request, env, url);
+  }
+  if (url.pathname === "/config.js") {
+    return handleConfig(request, env);
   }
   throw new HttpError(404, "not_found", "Not found");
 }

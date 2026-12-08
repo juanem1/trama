@@ -38,7 +38,7 @@ Trama is a small, private markdown and file workspace with an MCP server. It run
 - Never render raw HTML from markdown. Never use `innerHTML` with unescaped content.
 - Never serve SVG, HTML, or other active content inline. Detect file types by magic bytes; anything that is not a raster image or PDF is served as a download.
 - The R2 bucket stays private. Files are served only through the Worker.
-- Never commit secrets, `.dev.vars`, or real tokens.
+- Never commit secrets, `.env`, or real tokens.
 
 See [docs/security.md](docs/security.md) for details.
 
@@ -48,6 +48,7 @@ See [docs/security.md](docs/security.md) for details.
 src/          Worker source (router, auth, api, mcp, storage)
 public/       Static assets (UI)
 migrations/   D1 SQL migrations
+scripts/      Tooling run with Bun (deploy)
 docs/         Documentation
 desktop/      macOS app (Tauri): embeds public/ unchanged
 ```
@@ -57,14 +58,14 @@ desktop/      macOS app (Tauri): embeds public/ unchanged
 | Command | Purpose |
 |---|---|
 | `bun install` | Install dependencies. |
-| `bun run dev` | Run the Worker locally with `wrangler dev`. `/api/*` returns `401` locally because there is no Access JWT, unless `DEV_ACCESS_EMAIL` is set in `.dev.vars` (see [security.md](docs/security.md#local-development-bypass)). |
+| `bun run dev` | Run the Worker locally with `wrangler dev`. `/api/*` returns `401` locally because there is no Access JWT, unless `WEB_DEV_ACCESS_EMAIL` is set in `.env` (see [security.md](docs/security.md#local-development-bypass)). |
 | `bun run typecheck` | Type-check with `tsc --noEmit`. |
 | `bun run vendor` | Copy `marked` into `public/vendor/` after installing or upgrading it. |
 | `bun run types` | Regenerate `worker-configuration.d.ts` after changing `wrangler.jsonc`. |
 | `bun run db:migrate:local` | Apply D1 migrations to the local database. |
 | `bun run db:migrate:remote` | Apply D1 migrations to the remote database, using `wrangler.local.jsonc` (see [deployment.md](docs/deployment.md)). |
-| `bun run deploy` | Deploy the Worker, using `wrangler.local.jsonc`. |
-| `cd desktop && bun run dev` | Run the macOS app in development. Needs Rust (`rustup`). |
+| `bun run deploy` | Deploy the Worker, using `wrangler.local.jsonc` and the `WEB_SETTINGS_*` variables of `.env` (see [deployment.md](docs/deployment.md#settings-sections)). |
+| `cd desktop && bun run dev` | Run the macOS app in development, with the `DESKTOP_*` variables of the root `.env`. Needs Rust (`rustup`). |
 | `cd desktop && bun run build` | Build `Trama.app` and a `.dmg` (unsigned) in `desktop/src-tauri/target/release/bundle/`. |
 | `cd desktop && bun run test` | Run the desktop app's Rust tests. The sync tests against a server are `#[ignore]`d; see `desktop/src-tauri/tests/sync_integration.rs`. |
 

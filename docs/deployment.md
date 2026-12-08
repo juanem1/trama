@@ -43,9 +43,27 @@ In `wrangler.local.jsonc`, set:
 - `ACCESS_AUD` to the application's AUD tag.
 - `DB.database_id` to the D1 database ID.
 
-Leave `DEV_ACCESS_EMAIL` empty. Keep `workers_dev` and `preview_urls` disabled so the app is not exposed through development or preview URLs.
+Leave `WEB_DEV_ACCESS_EMAIL` empty. Keep `workers_dev` and `preview_urls` disabled so the app is not exposed through development or preview URLs.
 
 When `wrangler.jsonc` changes (for example, a new binding), apply the same change to `wrangler.local.jsonc`.
+
+### Settings sections
+
+The `.env` file at the repository root, ignored by git, configures both the web app and the desktop app. Create it from the template, which lists every variable with its default:
+
+```sh
+cp .env.example .env
+```
+
+Each `*_SETTINGS_*` variable shows or hides a section of the Settings dialog. Unset or any value shows it; `false` or `0` hides it. Each app has its own sections: the web app has Reading size and MCP, the desktop app has Reading size and Sync.
+
+| Variable | Read by |
+|---|---|
+| `WEB_DEV_ACCESS_EMAIL` | `bun run dev` only. See [security.md](security.md#local-development-bypass). |
+| `WEB_SETTINGS_READING`, `WEB_SETTINGS_MCP` | `bun run dev` (Wrangler loads `.env`) and `bun run deploy`, which passes them to `wrangler deploy` with `--var`. |
+| `DESKTOP_SETTINGS_READING`, `DESKTOP_SETTINGS_SYNC` | `cd desktop && bun run dev` and `bun run build`. They are built into the app. |
+
+Wrangler ignores `.env` when a `.dev.vars` file exists: delete `.dev.vars` and move its values to `.env`.
 
 ## 4. Apply migrations and deploy
 

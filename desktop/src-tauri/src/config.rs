@@ -1,4 +1,5 @@
-//! The app's settings: which server and which folder. Stored as JSON in the app's config folder.
+//! The app's settings: which server and which folder, and how to sync. Stored as JSON in the
+//! app's config folder.
 
 use std::fs;
 use std::io;
@@ -18,6 +19,29 @@ pub struct Config {
     /// The signed-in user's email, from the Access token. Shown as the author of local changes.
     #[serde(default)]
     pub email: Option<String>,
+    #[serde(default)]
+    pub sync: SyncOptions,
+}
+
+pub const MIN_INTERVAL_SECS: u64 = 5;
+pub const MAX_INTERVAL_SECS: u64 = 86_400;
+
+/// When to sync, from the Sync section of the settings.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct SyncOptions {
+    /// Sync only on "Sync Now": not on start, on changes, on focus, or on a timer.
+    pub manual: bool,
+    /// Seconds between syncs.
+    pub interval_secs: u64,
+    /// Sync when files in the folder change.
+    pub on_change: bool,
+}
+
+impl Default for SyncOptions {
+    fn default() -> Self {
+        Self { manual: false, interval_secs: 30, on_change: true }
+    }
 }
 
 fn file(dir: &Path) -> PathBuf {

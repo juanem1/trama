@@ -6,8 +6,8 @@
   "license": "MIT",
   "scripts": {
     "dev": "wrangler dev",
-    "deploy": "wrangler deploy -c wrangler.local.jsonc",
-    "types": "wrangler types --strict-vars=false",
+    "deploy": "bun scripts/deploy.ts",
+    "types": "wrangler types --strict-vars=false --env-file /dev/null",
     "typecheck": "tsc --noEmit",
     "db:migrate:local": "wrangler d1 migrations apply trama --local",
     "db:migrate:remote": "wrangler d1 migrations apply trama --remote -c wrangler.local.jsonc",
