@@ -518,6 +518,47 @@ button {
   display: none;
 }
 
+.bar-sync {
+  flex: none;
+  margin: 0;
+  padding-right: 8px;
+  color: var(--faint);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.bar-sync[hidden] {
+  display: none;
+}
+
+/* ------------------------------------------------------- desktop window */
+
+/* The macOS app hides its title bar: the window controls sit over the top-left corner,
+   with the drawer toggle fixed right after them. */
+:root[data-shell="desktop"] {
+  --controls: 132px;
+}
+
+:root[data-shell="desktop"] #drawer-toggle {
+  position: fixed;
+  top: calc((var(--bar) - var(--control)) / 2);
+  left: 88px;
+  z-index: 40;
+}
+
+:root[data-shell="desktop"] .bar-brand,
+:root[data-shell="desktop"] .drawer-head > .brand {
+  display: none;
+}
+
+:root[data-shell="desktop"] .drawer-head {
+  padding-left: var(--controls);
+}
+
+:root[data-shell="desktop"] .bar {
+  padding-left: var(--controls);
+}
+
 .text-button {
   padding: 4px 8px;
   border: 0;
@@ -1480,6 +1521,10 @@ button {
 @media (min-width: 960px) {
   .app[data-drawer="open"] .main {
     margin-left: var(--drawer);
+  }
+
+  :root[data-shell="desktop"] .app[data-drawer="open"] .bar {
+    padding-left: 12px;
   }
 
   .app[data-drawer="open"] .toolbar {

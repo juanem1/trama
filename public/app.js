@@ -32,6 +32,7 @@ const modeSwitch = document.getElementById("mode-switch");
 const raw = document.getElementById("raw");
 const statusText = document.getElementById("status-text");
 const statusRetry = document.getElementById("status-retry");
+const syncStatus = document.getElementById("sync-status");
 const conflict = document.getElementById("conflict");
 const conflictReload = document.getElementById("conflict-reload");
 const conflictOverwrite = document.getElementById("conflict-overwrite");
@@ -1410,7 +1411,34 @@ window.addEventListener("drop", (event) => {
   }
 });
 
+// ----------------------------------------------------------- desktop sync
+
+/** The desktop app has no title bar, so its sync status is shown in the top bar. */
+function watchSyncStatus() {
+  let pushed = false;
+  const show = (text) => {
+    syncStatus.textContent = text;
+    syncStatus.hidden = !text;
+  };
+  window.addEventListener("trama:sync-status", (event) => {
+    pushed = true;
+    show(String(event.detail ?? ""));
+  });
+  fetch("/_desktop/state")
+    .then((response) => (response.ok ? response.json() : null))
+    .then((state) => {
+      if (!pushed && typeof state?.status === "string") show(state.status);
+    })
+    .catch(() => {});
+}
+
 // ------------------------------------------------------------------ boot
+
+if (document.documentElement.dataset.shell === "desktop") {
+  // Out of the top bar, so the fixed toggle stays above the drawer next to the window controls.
+  app.prepend(drawerToggle);
+  watchSyncStatus();
+}
 
 setDrawer(WIDE.matches);
 route();

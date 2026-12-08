@@ -20,12 +20,14 @@ use std::thread;
 
 use tauri::http::Response;
 use tauri::webview::NewWindowResponse;
-use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, LogicalPosition, Manager, RunEvent, TitleBarStyle, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 use crate::app::{AppState, MAIN};
 use crate::sync::scheduler::Trigger;
 
 /// Patches for WKWebView on a custom protocol, injected before the UI's own scripts:
+/// - It marks the page as the desktop app, so the UI leaves room for the window controls
+///   and shows the sync status.
 /// - It drops `Blob` and `File` request bodies, which would empty the UI's file uploads.
 ///   Sending the same bytes as a `Uint8Array` works.
 /// - It cannot download from the protocol, so `<a download>` links to `/files/*` ask the app
@@ -33,6 +35,7 @@ use crate::sync::scheduler::Trigger;
 const INIT_SCRIPT: &str = r#"
 (() => {
   if (location.protocol !== "trama:") return;
+  document.documentElement.dataset.shell = "desktop";
   const original = window.fetch;
   window.fetch = async function (input, init) {
     if (init && init.body instanceof Blob) {
@@ -102,6 +105,10 @@ fn build_main_window(app: &AppHandle, path: &str) -> tauri::Result<()> {
     let viewer_app = app.clone();
     let window = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::CustomProtocol(url))
         .title("Trama")
+        .hidden_title(true)
+        .title_bar_style(TitleBarStyle::Overlay)
+        // Centered on the UI's 56px top bar: the buttons' centers sit 2pt above this y.
+        .traffic_light_position(LogicalPosition::new(20.0, 30.0))
         .inner_size(1200.0, 820.0)
         .min_inner_size(480.0, 360.0)
         .initialization_script(INIT_SCRIPT)

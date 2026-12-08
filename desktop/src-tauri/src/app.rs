@@ -130,7 +130,10 @@ impl AppState {
             let _ = item.set_text(&text);
         }
         if let Some(window) = self.app.get_webview_window(MAIN) {
-            let _ = window.set_title(&format!("Trama — {text}"));
+            let detail = serde_json::Value::String(text);
+            let _ = window.eval(format!(
+                "window.dispatchEvent(new CustomEvent(\"trama:sync-status\", {{ detail: {detail} }}))"
+            ));
         }
     }
 }

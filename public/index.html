@@ -10,7 +10,7 @@
   <body>
     <div class="app" id="app">
       <aside class="drawer" id="drawer" aria-label="Documents">
-        <div class="drawer-head">
+        <div class="drawer-head" data-tauri-drag-region="deep">
           <a class="brand" href="/">Trama</a>
           <div class="drawer-actions">
             <button class="icon-button" id="upload" type="button" aria-label="Upload files" title="Upload files">
@@ -51,7 +51,7 @@
       <button class="scrim" id="scrim" type="button" tabindex="-1" aria-hidden="true"></button>
 
       <div class="main">
-        <header class="bar">
+        <header class="bar" data-tauri-drag-region="deep">
           <button
             class="icon-button"
             id="drawer-toggle"
@@ -81,6 +81,7 @@
             <span id="status-text"></span>
             <button class="text-button" id="status-retry" type="button" hidden>Retry</button>
           </div>
+          <p class="bar-sync" id="sync-status" role="status" aria-live="polite" hidden></p>
         </header>
 
         <main class="page">
