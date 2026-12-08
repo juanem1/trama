@@ -266,12 +266,17 @@ function codeText(node) {
   return text;
 }
 
-function codeBlock(pre) {
-  const code = pre.querySelector("code");
+/** The plain text of a code block, as written between its fences. */
+export function codeBlockText(pre) {
   let last = pre;
   while (last.lastChild) last = last.lastChild;
   // A trailing <br> is the browser's placeholder that makes an empty last line editable.
-  const text = codeText(pre).replace(ZERO_WIDTH, "").replace(last.nodeName === "BR" ? /\n$/ : /$^/, "");
+  return codeText(pre).replace(ZERO_WIDTH, "").replace(last.nodeName === "BR" ? /\n$/ : /$^/, "");
+}
+
+function codeBlock(pre) {
+  const code = pre.querySelector("code");
+  const text = codeBlockText(pre);
   const language = code?.dataset.language ?? "";
   const longest = Math.max(0, ...(text.match(/^ {0,3}(`{3,}|~{3,})/gm) ?? []).map((run) => run.trim().length));
   const marker = language.includes("`") ? "~" : "`";

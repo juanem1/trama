@@ -1050,6 +1050,37 @@ button {
   background: var(--press);
 }
 
+/* Over the top-right corner of a code block in the editor. */
+.code-copy {
+  position: absolute;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--muted);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.code-copy[hidden] {
+  display: none;
+}
+
+.code-copy:hover {
+  background: var(--paper-2);
+  color: var(--ink);
+}
+
+.code-copy:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 /* Right click on a table cell in the editor, and the drawer's action menus. */
 .table-menu,
 .menu {

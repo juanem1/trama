@@ -4,6 +4,7 @@
 // use our own snapshots so they work the same way for every change.
 
 import { checkbox, renderMarkdown, safeHref, safeImageSrc } from "./markdown.js";
+import { codeBlockText } from "./serialize.js";
 import { createSlashMenu, matchCommands } from "./slash.js";
 
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -129,6 +130,22 @@ function codeBlock(language = "") {
   code.append(document.createElement("br"));
   pre.append(code);
   return pre;
+}
+
+const SVG = "http://www.w3.org/2000/svg";
+const COPY_ICON = [["rect", { x: 8.5, y: 8.5, width: 11, height: 11, rx: 2 }], ["path", { d: "M15.5 8.5V6.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2" }]];
+const CHECK_ICON = [["path", { d: "M5 12.5l4.5 4.5L19 7.5" }]];
+
+function svgIcon(shapes) {
+  const svg = document.createElementNS(SVG, "svg");
+  const attributes = { viewBox: "0 0 24 24", width: 16, height: 16, fill: "none", stroke: "currentColor", "stroke-width": 1.75, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" };
+  for (const [name, value] of Object.entries(attributes)) svg.setAttribute(name, value);
+  for (const [tag, shapeAttributes] of shapes) {
+    const shape = document.createElementNS(SVG, tag);
+    for (const [name, value] of Object.entries(shapeAttributes)) shape.setAttribute(name, value);
+    svg.append(shape);
+  }
+  return svg;
 }
 
 /** Text of a code block or part of one, where <br> is a line break. */
@@ -687,6 +704,7 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
     closePopover();
     closeSlash();
     hideLinkChip();
+    hideCodeCopy();
     root.replaceChildren(fragment);
     root.contentEditable = "true";
     normalize();
@@ -699,6 +717,7 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
     closePopover();
     closeSlash();
     hideLinkChip();
+    hideCodeCopy();
     root.contentEditable = "false";
     root.removeAttribute("contenteditable");
     history.clear();
@@ -1240,6 +1259,84 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
     chip.node.style.top = `${rect.bottom + window.scrollY + 6}px`;
     chip.node.style.left = `${Math.max(8, Math.min(rect.left + window.scrollX, document.documentElement.clientWidth - chip.node.offsetWidth - 8))}px`;
   }
+
+  // ------------------------------------------------------------ code copy
+
+  /** Over the top-right corner of the code block under the mouse or the caret: copies its text. */
+  const copyButton = document.createElement("button");
+  copyButton.type = "button";
+  copyButton.className = "code-copy";
+  copyButton.title = "Copy code";
+  copyButton.setAttribute("aria-label", "Copy code");
+  copyButton.hidden = true;
+  document.body.append(copyButton);
+  let copyTarget = null;
+  let hoveredCode = null;
+  let copiedTimer = 0;
+
+  function setCopyIcon(shapes) {
+    copyButton.replaceChildren(svgIcon(shapes));
+  }
+  setCopyIcon(COPY_ICON);
+
+  function codeBlockAt(node) {
+    const pre = element(node)?.closest("pre");
+    return pre && root.contains(pre) ? pre : null;
+  }
+
+  function hideCodeCopy() {
+    hoveredCode = null;
+    copyTarget = null;
+    copyButton.hidden = true;
+  }
+
+  function updateCodeCopy() {
+    const pre = hoveredCode?.isConnected ? hoveredCode : codeBlockAt(selectionRange()?.startContainer);
+    const rect = pre?.getBoundingClientRect();
+    if (!pre || rect.width === 0) {
+      copyTarget = null;
+      copyButton.hidden = true;
+      return;
+    }
+    if (pre !== copyTarget) {
+      clearTimeout(copiedTimer);
+      setCopyIcon(COPY_ICON);
+      copyTarget = pre;
+    }
+    copyButton.hidden = false;
+    copyButton.style.top = `${rect.top + window.scrollY + 6}px`;
+    copyButton.style.left = `${rect.right + window.scrollX - copyButton.offsetWidth - 6}px`;
+  }
+
+  // Keep the caret in the editor.
+  copyButton.addEventListener("mousedown", (event) => event.preventDefault());
+  copyButton.addEventListener("click", async () => {
+    if (!copyTarget) return;
+    try {
+      await navigator.clipboard.writeText(codeBlockText(copyTarget));
+    } catch (error) {
+      console.error(error);
+      return;
+    }
+    setCopyIcon(CHECK_ICON);
+    clearTimeout(copiedTimer);
+    copiedTimer = setTimeout(() => setCopyIcon(COPY_ICON), 1500);
+  });
+  copyButton.addEventListener("mouseleave", (event) => {
+    hoveredCode = codeBlockAt(event.relatedTarget);
+    updateCodeCopy();
+  });
+  root.addEventListener("mouseover", (event) => {
+    hoveredCode = codeBlockAt(event.target);
+    updateCodeCopy();
+  });
+  root.addEventListener("mouseleave", (event) => {
+    if (copyButton.contains(event.relatedTarget)) return;
+    hoveredCode = null;
+    updateCodeCopy();
+  });
+  root.addEventListener("input", updateCodeCopy);
+  window.addEventListener("resize", updateCodeCopy);
 
   function closePopover(restore) {
     if (!popover) return;
@@ -2122,6 +2219,7 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
     if (popover && !popover.node.contains(document.activeElement)) closePopover();
     updateSlash();
     updateLinkChip();
+    updateCodeCopy();
     const range = selectionRange();
     if (range) {
       lastRange = range.cloneRange();
