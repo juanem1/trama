@@ -94,14 +94,6 @@ button {
   color: inherit;
 }
 
-.brand {
-  font-family: var(--prose);
-  font-size: 1.3rem;
-  letter-spacing: -0.02em;
-  line-height: 1;
-  color: var(--ink);
-}
-
 /* ---------------------------------------------------------------- drawer */
 
 .drawer {
@@ -131,7 +123,7 @@ button {
   justify-content: space-between;
   flex: none;
   height: var(--bar);
-  padding: 0 12px 0 20px;
+  padding: 0 12px 0 var(--controls);
 }
 
 .drawer-actions {
@@ -394,7 +386,7 @@ button {
   align-items: center;
   gap: 8px;
   height: var(--bar);
-  padding: 0 12px;
+  padding: 0 12px 0 var(--controls);
   background: var(--paper);
 }
 
@@ -431,14 +423,6 @@ button {
 
 .icon-button:active {
   background: var(--press);
-}
-
-.bar-brand {
-  padding: 0 4px;
-}
-
-.app[data-drawer="open"] .bar-brand {
-  visibility: hidden;
 }
 
 .mode-switch {
@@ -531,32 +515,25 @@ button {
   display: none;
 }
 
-/* ------------------------------------------------------- desktop window */
+/* ------------------------------------------------------- drawer toggle */
 
-/* The macOS app hides its title bar: the window controls sit over the top-left corner,
-   with the drawer toggle fixed right after them. */
-:root[data-shell="desktop"] {
-  --controls: 132px;
+/* The drawer toggle stays fixed in the top-left corner, above the drawer, and the top bar
+   and the drawer head start after it. */
+:root {
+  --toggle-left: 12px;
+  --controls: calc(var(--toggle-left) + var(--control) + 8px);
 }
 
-:root[data-shell="desktop"] #drawer-toggle {
+/* The macOS app hides its title bar: the window controls sit before the toggle. */
+:root[data-shell="desktop"] {
+  --toggle-left: 88px;
+}
+
+#drawer-toggle {
   position: fixed;
   top: calc((var(--bar) - var(--control)) / 2);
-  left: 88px;
+  left: var(--toggle-left);
   z-index: 40;
-}
-
-:root[data-shell="desktop"] .bar-brand,
-:root[data-shell="desktop"] .drawer-head > .brand {
-  display: none;
-}
-
-:root[data-shell="desktop"] .drawer-head {
-  padding-left: var(--controls);
-}
-
-:root[data-shell="desktop"] .bar {
-  padding-left: var(--controls);
 }
 
 .text-button {
@@ -1523,7 +1500,7 @@ button {
     margin-left: var(--drawer);
   }
 
-  :root[data-shell="desktop"] .app[data-drawer="open"] .bar {
+  .app[data-drawer="open"] .bar {
     padding-left: 12px;
   }
 
@@ -1546,10 +1523,6 @@ button {
     border: 0;
     background: rgba(30, 29, 26, 0.18);
     cursor: default;
-  }
-
-  .app[data-drawer="open"] .bar-brand {
-    visibility: visible;
   }
 }
 

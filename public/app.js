@@ -1434,11 +1434,9 @@ function watchSyncStatus() {
 
 // ------------------------------------------------------------------ boot
 
-if (document.documentElement.dataset.shell === "desktop") {
-  // Out of the top bar, so the fixed toggle stays above the drawer next to the window controls.
-  app.prepend(drawerToggle);
-  watchSyncStatus();
-}
+// Out of the top bar, so the fixed toggle stays above the drawer.
+app.prepend(drawerToggle);
+if (document.documentElement.dataset.shell === "desktop") watchSyncStatus();
 
 setDrawer(WIDE.matches);
 route();
