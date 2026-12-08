@@ -2,15 +2,16 @@
 
 A tiny, self-hosted, open-source workspace for markdown notes and files, with access for AI agents over MCP. It runs entirely on Cloudflare and is private by default.
 
-![Trama's Markdown editor showing a sample note, folders, and a tide chart file in the sidebar](docs/images/trama.webp)
+![Trama's macOS app showing a sample note in the Markdown editor, with folders and a tide chart file in the sidebar](docs/images/trama.webp)
 
-> **Status:** pre-alpha. The JSON API (`/api/documents`, `/api/files`, `/api/folders`, `/api/search`, `/api/tokens`), a UI to list, read, edit in place, create, move, rename, and delete documents and files, agent token management in Settings, and the MCP server at `/mcp` are implemented.
+> **Status:** pre-alpha. The JSON API (`/api/documents`, `/api/files`, `/api/folders`, `/api/search`, `/api/tokens`), a UI to list, read, edit in place, create, move, rename, and delete documents and files, agent token management in Settings, the MCP server at `/mcp`, and a macOS app that works on a local folder and syncs it with the server are implemented.
 
 ## Features
 
 - **Markdown:** read, write, and search markdown documents organized in folder-like paths.
 - **Files:** upload images, PDFs, and any other file into folders, like a drive, and show images in your documents.
 - **MCP:** connect any AI agent through the Model Context Protocol to list, read, write, and search documents and files.
+- **Desktop:** a macOS app runs the same UI on a local folder, works offline, and syncs the folder with the server.
 - **Online:** deployed on Cloudflare's edge, so it is reachable from anywhere.
 - **Private:** Cloudflare Access protects the app with an email allowlist, and agents use revocable bearer tokens.
 
