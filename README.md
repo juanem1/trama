@@ -44,6 +44,8 @@ Contributors and coding agents should also read [AGENTS.md](AGENTS.md).
 
 ## Quick start
 
+For Macs with Apple Silicon, download the `.dmg` installer from [GitHub Releases](https://github.com/juanem1/trama/releases). The app is not notarized, so macOS may ask you to allow it to open.
+
 See the [first deployment guide](docs/deployment.md) to set up Cloudflare and deploy the workspace.
 
 ## License
