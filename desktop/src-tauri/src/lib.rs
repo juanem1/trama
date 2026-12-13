@@ -4,6 +4,7 @@ pub mod app;
 pub mod auth;
 pub mod config;
 mod desktop;
+mod folder_watch;
 pub mod http;
 pub mod local_api;
 mod menu;
@@ -164,6 +165,7 @@ pub fn run() {
                 token: Mutex::new(token),
                 lock: Arc::new(Mutex::new(())),
                 scheduler: Mutex::new(None),
+                folder_watcher: Mutex::new(None),
                 status: Mutex::new(String::new()),
                 status_item: Mutex::new(None),
                 sign_in_prompted: AtomicBool::new(false),
@@ -180,6 +182,7 @@ pub fn run() {
             // The folder works offline: open it right away and sync in the background.
             build_main_window(&handle, if configured { "/" } else { "/_desktop/" })?;
             if configured {
+                state.watch_folder();
                 thread::spawn(move || state.restart_scheduler());
             }
             Ok(())

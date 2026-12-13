@@ -109,6 +109,7 @@ flowchart LR
 ```
 
 - The UI calls the same API paths; the app answers them from the folder. Documents are `.md` files, files are everything else, and a document's `updated_at` is its file's modification time.
+- The app watches the folder and tells the UI about changes, whether made in the app or outside it, through a `trama:folder-changed` event. This is local and independent of syncing. The drawer follows these changes, and the open document or file reloads in place. A document deleted or moved outside the app stays on screen marked as deleted, like in a code editor, and saving writes it again. In the app, the last save wins: there are no edit conflicts with the folder.
 - Signing in opens the server's Access login in a window; the app keeps the Access token in the Keychain.
 - The app answers `/config.js` with the `DESKTOP_SETTINGS_*` variables it was built with: its Settings show Sync instead of MCP.
 - Sync runs on start, a moment after files change, on a timer (30 seconds by default), when the window gains focus, and on **Sync Now**. **Settings → Sync** changes the timer, turns off syncing on changes, or switches to manual: only Sync Now, from the menu or from a button next to the sync status in the top bar. The choice is saved in the app's `config.json` through `/_desktop/sync-settings`.

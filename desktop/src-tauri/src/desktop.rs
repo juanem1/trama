@@ -183,6 +183,7 @@ fn setup(state: &Arc<AppState>, req: &Req) -> Result<Resp, ApiError> {
             .set_config(Config { server: server.clone(), folder, signed_out: false, email, sync })
             .map_err(|e| ApiError::new(500, "internal_error", e.to_string()))?;
         state.set_token(crate::auth::load_token(&server));
+        state.watch_folder();
     } else {
         state.update_config(|c| c.signed_out = false);
     }

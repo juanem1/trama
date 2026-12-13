@@ -9,6 +9,7 @@ use tauri::menu::MenuItem;
 use tauri::{AppHandle, Manager, Url, Wry};
 
 use crate::config::{self, Config};
+use crate::folder_watch::FolderWatcher;
 use crate::sync::scheduler::{Host, Scheduler, Settings, Status, Trigger};
 
 pub const MAIN: &str = "main";
@@ -23,6 +24,8 @@ pub struct AppState {
     /// Held by local API writes and by the sync engine while it touches the folder.
     pub lock: Arc<Mutex<()>>,
     pub scheduler: Mutex<Option<Scheduler>>,
+    /// Tells the UI about changes in the folder, made by the app or outside it.
+    pub folder_watcher: Mutex<Option<FolderWatcher>>,
     pub status: Mutex<String>,
     pub status_item: Mutex<Option<MenuItem<Wry>>>,
     /// The login window was already opened for the current "sign-in required" state.
@@ -116,6 +119,27 @@ impl AppState {
         };
         let host: Arc<dyn Host> = Arc::new(AppHost(Arc::downgrade(self)));
         *locked(&self.scheduler) = Some(Scheduler::start(settings, host));
+    }
+
+    /// Watches the configured folder for the UI, replacing the watcher of a previous folder.
+    pub fn watch_folder(&self) {
+        let Some(config) = self.config() else { return };
+        let mut watcher = locked(&self.folder_watcher);
+        if watcher.as_ref().is_some_and(|w| w.folder == config.folder) {
+            return;
+        }
+        let app = self.app.clone();
+        *watcher = match FolderWatcher::start(&config.folder, move || {
+            if let Some(window) = app.get_webview_window(MAIN) {
+                let _ = window.eval("window.dispatchEvent(new CustomEvent(\"trama:folder-changed\"))");
+            }
+        }) {
+            Ok(started) => Some(started),
+            Err(error) => {
+                eprintln!("trama: cannot watch {}: {error}", config.folder.display());
+                None
+            }
+        };
     }
 
     /// Loads a path of the app (`/`, `/_desktop/`) in the main window.

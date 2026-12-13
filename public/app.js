@@ -13,6 +13,8 @@ const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_DOCUMENT_BYTES = 1024 * 1024;
 // The raster types documents can show. The server decides by content, not by this list.
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"];
+// The macOS app marks the page before this script runs. It works on a local folder.
+const DESKTOP = document.documentElement.dataset.shell === "desktop";
 
 const app = document.getElementById("app");
 const drawer = document.getElementById("drawer");
@@ -42,6 +44,8 @@ let navigation = 0;
 let current = null;
 /** The path of the file shown, when the page shows a file instead of a document. */
 let viewing = null;
+/** The metadata of the file shown, to tell when it changes in the desktop app's folder. */
+let viewedFile = null;
 let saveTimer = null;
 let saveQueue = Promise.resolve();
 let saving = 0;
@@ -296,7 +300,18 @@ function folderSection(node, index) {
   ]);
 }
 
+/** What the drawer shows, to re-render it only when that changes. */
+function listSignature(items) {
+  return items
+    .map((item) => [item.kind, item.path, item.title ?? item.content_type].join("\t"))
+    .sort()
+    .join("\n");
+}
+
+let shownList = null;
+
 function renderList(items) {
+  shownList = listSignature(items);
   closeMenu();
   docList.replaceChildren();
   if (items.length === 0) {
@@ -414,12 +429,14 @@ async function persist(overwrite) {
   setStatus("saving");
   saving++;
   try {
-    const body = overwrite ? { content } : { content, expected_updated_at: session.updatedAt };
-    const meta = await api(`/api/documents/${encodePath(session.path)}`, { method: "PUT", body });
+    // The desktop app works on a local folder: the last save wins over changes made outside it.
+    const body = overwrite || DESKTOP ? { content } : { content, expected_updated_at: session.updatedAt };
+    const meta = await putDocument(session.path, body);
     session.saved = content;
     session.source = content;
     session.updatedAt = meta.updated_at;
     session.conflict = false;
+    session.deleted = false;
     if (session === current) {
       showConflict(false);
       updateTitle(meta);
@@ -441,6 +458,18 @@ async function persist(overwrite) {
     }
   } finally {
     saving--;
+  }
+}
+
+/** Saves a document. In the desktop app, saving one deleted outside the app writes it again. */
+async function putDocument(path, body) {
+  try {
+    return await api(`/api/documents/${encodePath(path)}`, { method: "PUT", body });
+  } catch (error) {
+    if (DESKTOP && error instanceof ApiError && error.status === 404) {
+      return api("/api/documents", { method: "POST", body: { path, content: body.content } });
+    }
+    throw error;
   }
 }
 
@@ -617,6 +646,7 @@ window.addEventListener("resize", () => {
 function closeDocument() {
   current = null;
   viewing = null;
+  viewedFile = null;
   clearTimeout(saveTimer);
   saveTimer = null;
   editor.disable();
@@ -690,11 +720,13 @@ function textButton(label, attributes = {}) {
   return el("button", { class: "text-button", type: "button", ...attributes }, [label]);
 }
 
-function showFile(file) {
+/** `fresh` asks for the preview again, past the cache, after the file changed in the desktop app's folder. */
+function showFile(file, fresh = false) {
   const name = baseName(file.path);
   const url = fileUrl(file.path);
   const image = IMAGE_TYPES.includes(file.content_type);
   viewing = file.path;
+  viewedFile = file;
   document.title = `${name} · Trama`;
   setPath(file.path);
   details.textContent = `Uploaded ${formatDate(file.created_at)}`;
@@ -721,7 +753,8 @@ function showFile(file) {
     actions.append(copy);
   }
 
-  const preview = image ? [el("img", { class: "file-preview", src: url, alt: name })] : [];
+  const src = fresh ? `${url}?v=${Date.now()}` : url;
+  const preview = image ? [el("img", { class: "file-preview", src, alt: name })] : [];
   article.replaceChildren(
     el("div", { class: "file-view" }, [
       el("h1", { class: "file-title" }, [name]),
@@ -1305,6 +1338,9 @@ function endDrag() {
   drag = null;
   setDropTarget(null);
   delete drawer.dataset.dragging;
+  if (listOutdated) {
+    refreshLocal();
+  }
 }
 
 docList.addEventListener("dragstart", (event) => {
@@ -1462,11 +1498,148 @@ function watchSyncStatus() {
     .catch(() => {});
 }
 
+// ------------------------------------------------------ desktop: local changes
+
+/** The folder changed while something was dragged in the drawer: refresh it once the drag ends. */
+let listOutdated = false;
+let refreshing = null;
+let refreshAgain = false;
+
+/**
+ * The desktop app tells the page when something in its folder changes, made in the app or outside
+ * it: the drawer and the open page follow. Refreshes run one at a time; changes during one ask for
+ * another.
+ */
+function refreshLocal() {
+  if (refreshing) {
+    refreshAgain = true;
+    return;
+  }
+  refreshing = (async () => {
+    do {
+      refreshAgain = false;
+      await Promise.all([refreshDrawer(), refreshOpenDocument(), refreshOpenFile()]);
+    } while (refreshAgain);
+  })().finally(() => {
+    refreshing = null;
+  });
+}
+
+async function refreshDrawer() {
+  try {
+    const items = await loadList();
+    // Re-rendering would cancel a drag in progress.
+    listOutdated = drag !== null || drawer.dataset.dragging !== undefined;
+    if (!listOutdated && listSignature(items) !== shownList) {
+      renderList(items);
+      markCurrent(currentPath());
+    }
+  } catch (error) {
+    console.error(error);
+  }
+}
+
+/** Like an editor, a document deleted or moved outside the app stays on screen; saving writes it again. */
+function markDeleted(session) {
+  session.deleted = true;
+  details.textContent = "Deleted";
+}
+
+/** Shows `doc` in place of the open document, in the same mode and at the same scroll position. */
+function reloadInPlace(session, doc) {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  const { scrollY } = window;
+  if (rawMode) {
+    const focused = document.activeElement === raw;
+    const { selectionStart, selectionEnd } = raw;
+    raw.value = doc.content;
+    session.saved = doc.content;
+    fitRaw();
+    if (focused) {
+      raw.setSelectionRange(Math.min(selectionStart, raw.value.length), Math.min(selectionEnd, raw.value.length));
+    }
+  } else {
+    editor.load(renderMarkdown(doc.content));
+    session.saved = serializeMarkdown(article);
+  }
+  session.loaded = session.saved;
+  session.source = doc.content;
+  session.updatedAt = doc.updated_at;
+  updateTitle(doc);
+  setStatus("idle");
+  window.scrollTo(0, scrollY);
+}
+
+async function refreshOpenDocument() {
+  const session = current;
+  if (!session) {
+    return;
+  }
+  // The app's own saves change the file too: let them finish, then compare contents.
+  await saveQueue;
+  if (session !== current) {
+    return;
+  }
+  let doc;
+  try {
+    doc = await api(`/api/documents/${encodePath(session.path)}`);
+  } catch (error) {
+    if (session === current && saving === 0 && error instanceof ApiError && error.status === 404) {
+      markDeleted(session);
+    } else if (!(error instanceof ApiError && error.status === 404)) {
+      console.error(error);
+    }
+    return;
+  }
+  // A save that started meanwhile wins, and its change asks for another refresh.
+  if (session !== current || saving > 0) {
+    return;
+  }
+  if (doc.content !== session.source) {
+    reloadInPlace(session, doc);
+  } else if (session.deleted) {
+    session.updatedAt = doc.updated_at;
+    updateTitle(doc);
+  }
+  session.deleted = false;
+}
+
+async function refreshOpenFile() {
+  const path = viewing;
+  const shown = viewedFile;
+  if (path === null || shown === null) {
+    return;
+  }
+  const loading = navigation;
+  try {
+    const file = await api(`/api/files/${encodePath(path)}`);
+    if (loading !== navigation || viewing !== path) {
+      return;
+    }
+    if (shown.deleted || file.size !== shown.size || file.created_at !== shown.created_at || file.content_type !== shown.content_type) {
+      showFile(file, true);
+    }
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) {
+      if (loading === navigation && viewing === path) {
+        viewedFile = { ...shown, deleted: true };
+        details.textContent = "Deleted";
+      }
+    } else {
+      console.error(error);
+    }
+  }
+}
+
 // ------------------------------------------------------------------ boot
 
 // Out of the top bar, so the fixed toggle stays above the drawer.
 app.prepend(drawerToggle);
-if (document.documentElement.dataset.shell === "desktop") watchSyncStatus();
+if (DESKTOP) {
+  watchSyncStatus();
+  window.addEventListener("trama:folder-changed", refreshLocal);
+}
 
 setDrawer(WIDE.matches);
 route();
