@@ -857,9 +857,92 @@ button {
   font-size: 14px;
 }
 
-.doc .file-preview {
-  margin: 28px 0 0;
+/* The image viewer: its controls, and below them a stage the image moves in. */
+.viewer {
+  margin-top: 28px;
+  font-family: var(--ui);
+}
+
+.viewer-stage {
+  position: relative;
+  height: min(70vh, 720px);
+  overflow: hidden;
+  border-radius: var(--radius);
   background: var(--paper-2);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.viewer[data-dragging] .viewer-stage {
+  cursor: grabbing;
+}
+
+.doc .viewer-image {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  max-width: none;
+  margin: 0;
+  border-radius: 0;
+  transform-origin: center;
+}
+
+.viewer:not([data-state="ready"]) .viewer-image {
+  visibility: hidden;
+}
+
+.viewer-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  margin-bottom: 8px;
+}
+
+.viewer-controls .tool[hidden],
+.viewer[data-state="error"] .viewer-controls {
+  display: none;
+}
+
+.viewer-level {
+  min-width: 52px;
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.viewer-note {
+  margin: 0;
+  padding: 48px 16px;
+  border-radius: var(--radius);
+  background: var(--paper-2);
+  color: var(--faint);
+  font-size: 14px;
+  text-align: center;
+}
+
+.viewer-stage > .viewer-note {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+
+.viewer:fullscreen {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 16px;
+  background: var(--paper);
+}
+
+.viewer:fullscreen .viewer-stage {
+  flex: 1;
+  height: auto;
 }
 
 .file-actions {

@@ -4,6 +4,7 @@ import { fileUrl, renderMarkdown } from "./markdown.js";
 import { serializeMarkdown } from "./serialize.js";
 import { openSettings } from "./settings.js";
 import { createToolbar } from "./toolbar.js";
+import { createImageViewer } from "./viewer.js";
 
 const DOC_PREFIX = "/d/";
 const WIDE = window.matchMedia("(min-width: 960px)");
@@ -46,6 +47,11 @@ let current = null;
 let viewing = null;
 /** The metadata of the file shown, to tell when it changes in the desktop app's folder. */
 let viewedFile = null;
+/** The image viewer on the file's page, and the object URL an SVG is shown from. */
+let viewer = null;
+let viewerUrl = null;
+/** Counts file previews, so an SVG that finishes loading after the page changed is dropped. */
+let previews = 0;
 let saveTimer = null;
 let saveQueue = Promise.resolve();
 let saving = 0;
@@ -157,11 +163,19 @@ const FILE_ICON = [["path", { d: "M14 3.5H7.5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h9a2
 const IMAGE_ICON = [["rect", { x: 4, y: 5, width: 16, height: 14, rx: 2 }], ["circle", { cx: 9, cy: 10, r: 1.25 }], ["path", { d: "M20 15l-4.5-4.5L7 19" }]];
 const PDF_ICON = [...FILE_ICON, ["path", { d: "M9 13h6" }], ["path", { d: "M9 16.5h4" }]];
 
-function fileIcon(contentType) {
-  if (IMAGE_TYPES.includes(contentType)) {
+/**
+ * SVG is never served as an image (it can hold script), so the server calls it a plain file.
+ * The page shows it itself, from its bytes, in an `<img>`, where it cannot run script.
+ */
+function isSvg(file) {
+  return file.content_type === "application/octet-stream" && file.path.toLowerCase().endsWith(".svg");
+}
+
+function fileIcon(file) {
+  if (IMAGE_TYPES.includes(file.content_type) || isSvg(file)) {
     return IMAGE_ICON;
   }
-  return contentType === "application/pdf" ? PDF_ICON : FILE_ICON;
+  return file.content_type === "application/pdf" ? PDF_ICON : FILE_ICON;
 }
 
 function icon(shapes) {
@@ -264,7 +278,7 @@ function itemRow(item) {
     const name = baseName(item.path);
     return el("div", { class: "row doc-row" }, [
       el("a", { class: "doc-link file-link", href: docHref(item.path), "data-path": item.path, "data-kind": "file", title: item.path, draggable: "true" }, [
-        icon(fileIcon(item.content_type)),
+        icon(fileIcon(item)),
         el("span", { class: "file-name" }, [name]),
       ]),
       rowButton("file-menu", `Actions for ${name}`, MORE),
@@ -643,10 +657,21 @@ window.addEventListener("resize", () => {
 
 // ------------------------------------------------------------------ page
 
+function closeViewer() {
+  previews++;
+  viewer?.destroy();
+  viewer = null;
+  if (viewerUrl !== null) {
+    URL.revokeObjectURL(viewerUrl);
+    viewerUrl = null;
+  }
+}
+
 function closeDocument() {
   current = null;
   viewing = null;
   viewedFile = null;
+  closeViewer();
   clearTimeout(saveTimer);
   saveTimer = null;
   editor.disable();
@@ -701,11 +726,14 @@ async function loadDocument(path) {
   }
 }
 
-function fileKind(contentType) {
-  if (IMAGE_TYPES.includes(contentType)) {
-    return `${contentType.slice("image/".length).toUpperCase()} image`;
+function fileKind(file) {
+  if (IMAGE_TYPES.includes(file.content_type)) {
+    return `${file.content_type.slice("image/".length).toUpperCase()} image`;
   }
-  return contentType === "application/pdf" ? "PDF" : "File";
+  if (isSvg(file)) {
+    return "SVG image";
+  }
+  return file.content_type === "application/pdf" ? "PDF" : "File";
 }
 
 /** A markdown image for a file: the name without its extension as the alt text. */
@@ -754,15 +782,56 @@ function showFile(file, fresh = false) {
   }
 
   const src = fresh ? `${url}?v=${Date.now()}` : url;
-  const preview = image ? [el("img", { class: "file-preview", src, alt: name })] : [];
+  closeViewer();
+  let preview = [];
+  if (image) {
+    viewer = createImageViewer({ src, alt: name });
+    preview = [viewer.element];
+  } else if (isSvg(file)) {
+    const slot = el("div", { class: "viewer" }, [el("p", { class: "viewer-note" }, ["Loading…"])]);
+    preview = [slot];
+    showSvg(slot, src, name);
+  }
   article.replaceChildren(
     el("div", { class: "file-view" }, [
       el("h1", { class: "file-title" }, [name]),
-      el("p", { class: "file-meta" }, [`${fileKind(file.content_type)} · ${formatSize(file.size)} · Uploaded by ${file.created_by}`]),
+      el("p", { class: "file-meta" }, [`${fileKind(file)} · ${formatSize(file.size)} · Uploaded by ${file.created_by}`]),
       ...preview,
       actions,
     ]),
   );
+}
+
+// An SVG document: optional declarations, comments, and doctype, then the <svg> element.
+const SVG_START = /^\s*(?:<\?[\s\S]*?\?>\s*|<!--[\s\S]*?-->\s*|<!DOCTYPE[^[>]*(?:\[[\s\S]*?\])?\s*>\s*)*<svg[\s>/]/i;
+
+/** Downloads the SVG at `src` and shows it in a viewer in place of `slot`, from an object URL. */
+async function showSvg(slot, src, name) {
+  const shown = previews;
+  let bytes;
+  try {
+    const response = await fetch(src, { credentials: "same-origin" });
+    if (!response.ok) {
+      throw new ApiError(response.status);
+    }
+    bytes = await response.arrayBuffer();
+  } catch (error) {
+    console.error(error);
+    if (shown === previews) {
+      slot.replaceChildren(el("p", { class: "viewer-note" }, ["The image could not be loaded."]));
+    }
+    return;
+  }
+  if (shown !== previews) {
+    return;
+  }
+  if (!SVG_START.test(new TextDecoder().decode(bytes.slice(0, 64 * 1024)))) {
+    slot.replaceChildren(el("p", { class: "viewer-note" }, ["This file is not an SVG image."]));
+    return;
+  }
+  viewerUrl = URL.createObjectURL(new Blob([bytes], { type: "image/svg+xml" }));
+  viewer = createImageViewer({ src: viewerUrl, alt: name, vector: true });
+  slot.replaceWith(viewer.element);
 }
 
 async function loadFile(path) {

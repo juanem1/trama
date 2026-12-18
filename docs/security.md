@@ -66,12 +66,16 @@ Trama is a private workspace for one owner and one or two collaborators. Unauthe
 - `X-Content-Type-Options: nosniff`.
 - `Cache-Control: private, no-cache` with an `ETag`, so a path that now holds a different file is never served stale.
 
+### Showing SVG files
+
+SVG is never served as an image. On an SVG file's page (a `.svg` path stored as `application/octet-stream`), the UI downloads its bytes with `fetch`, checks that they start like an SVG document, and shows them in an `<img>` from a `blob:` URL of type `image/svg+xml`, revoked when the page changes. An image in an `<img>` runs no script and loads nothing else. The app's CSP allows `blob:` in `img-src` only for this; documents still accept only `/files/<path>` images. A `blob:` URL opened on its own keeps the app's CSP, so its inline script is blocked too.
+
 ## HTTP headers
 
 All responses from the Worker include the headers below, except that `/files/*` sets its own `Content-Security-Policy`. Static assets do not pass through the Worker, so `public/_headers` sets the same headers on them:
 
 ```
-Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
 X-Content-Type-Options: nosniff
 Referrer-Policy: no-referrer
 ```
