@@ -14,6 +14,7 @@ const ICONS = {
   reset: [["path", { d: "M19.5 9A8 8 0 0 0 5 7.5" }], ["path", { d: "M4.5 4v4h4" }], ["path", { d: "M4.5 15A8 8 0 0 0 19 16.5" }], ["path", { d: "M19.5 20v-4h-4" }]],
   fullscreen: [["path", { d: "M14 4h6v6" }], ["path", { d: "M20 4l-6.5 6.5" }], ["path", { d: "M10 20H4v-6" }], ["path", { d: "M4 20l6.5-6.5" }]],
   exitFullscreen: [["path", { d: "M14 4v6h6" }], ["path", { d: "M20 4l-6 6" }], ["path", { d: "M10 20v-6H4" }], ["path", { d: "M4 20l6-6" }]],
+  download: [["path", { d: "M12 4v11" }], ["path", { d: "M7.5 10.5L12 15l4.5-4.5" }], ["path", { d: "M5 19.5h14" }]],
 };
 
 function setIcon(button, shapes) {
@@ -44,9 +45,10 @@ function control(label, shapes) {
 
 /**
  * Shows the image at `src`. `vector` images (SVG) may be scaled past 100% to fit the stage.
+ * `download` (`{ href, name }`) adds a download link to the toolbar.
  * Call `destroy()` when the viewer leaves the page.
  */
-export function createImageViewer({ src, alt, vector = false }) {
+export function createImageViewer({ src, alt, vector = false, download }) {
   const image = document.createElement("img");
   image.className = "viewer-image";
   image.alt = alt;
@@ -75,6 +77,16 @@ export function createImageViewer({ src, alt, vector = false }) {
   controls.setAttribute("role", "toolbar");
   controls.setAttribute("aria-label", "Image controls");
   controls.append(zoomOut, level, zoomIn, fit, actual, rotateLeft, rotateRight, reset, fullscreen);
+  if (download) {
+    const link = document.createElement("a");
+    link.className = "tool";
+    link.href = download.href;
+    link.download = download.name;
+    link.title = "Download";
+    link.setAttribute("aria-label", "Download");
+    setIcon(link, ICONS.download);
+    controls.append(link);
+  }
   const buttons = [zoomOut, zoomIn, fit, actual, rotateLeft, rotateRight, reset, fullscreen];
   // Nothing to control until the image has its size.
   for (const button of buttons) {
@@ -165,6 +177,11 @@ export function createImageViewer({ src, alt, vector = false }) {
 
   image.addEventListener("error", () => {
     root.dataset.state = "error";
+    // Only the download link is still of use.
+    level.hidden = true;
+    for (const button of buttons) {
+      button.hidden = true;
+    }
     stage.replaceChildren(Object.assign(document.createElement("p"), { className: "viewer-note", textContent: "The image could not be shown." }));
   });
 

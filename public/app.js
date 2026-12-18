@@ -761,9 +761,12 @@ function showFile(file, fresh = false) {
   article.removeAttribute("aria-live");
   article.setAttribute("aria-label", name);
 
-  const actions = el("div", { class: "file-actions" }, [
-    el("a", { class: "text-button strong", href: url, download: name }, ["Download"]),
-  ]);
+  const actions = el("div", { class: "file-actions" });
+  const download = el("a", { class: "text-button strong", href: url, download: name }, ["Download"]);
+  // A file with a viewer downloads from the viewer's toolbar.
+  if (!image) {
+    actions.append(download);
+  }
   if (file.content_type === "application/pdf") {
     actions.append(el("a", { class: "text-button", href: url, target: "_blank", rel: "noopener" }, ["Open"]));
   }
@@ -785,12 +788,12 @@ function showFile(file, fresh = false) {
   closeViewer();
   let preview = [];
   if (image) {
-    viewer = createImageViewer({ src, alt: name });
+    viewer = createImageViewer({ src, alt: name, download: { href: url, name } });
     preview = [viewer.element];
   } else if (isSvg(file)) {
     const slot = el("div", { class: "viewer" }, [el("p", { class: "viewer-note" }, ["Loading…"])]);
     preview = [slot];
-    showSvg(slot, src, name);
+    showSvg(slot, src, name, download);
   }
   article.replaceChildren(
     el("div", { class: "file-view" }, [
@@ -805,8 +808,11 @@ function showFile(file, fresh = false) {
 // An SVG document: optional declarations, comments, and doctype, then the <svg> element.
 const SVG_START = /^\s*(?:<\?[\s\S]*?\?>\s*|<!--[\s\S]*?-->\s*|<!DOCTYPE[^[>]*(?:\[[\s\S]*?\])?\s*>\s*)*<svg[\s>/]/i;
 
-/** Downloads the SVG at `src` and shows it in a viewer in place of `slot`, from an object URL. */
-async function showSvg(slot, src, name) {
+/**
+ * Downloads the SVG at `src` and shows it in a viewer in place of `slot`, from an object URL.
+ * The viewer's toolbar then takes over from the page's `download` link.
+ */
+async function showSvg(slot, src, name, download) {
   const shown = previews;
   let bytes;
   try {
@@ -830,7 +836,8 @@ async function showSvg(slot, src, name) {
     return;
   }
   viewerUrl = URL.createObjectURL(new Blob([bytes], { type: "image/svg+xml" }));
-  viewer = createImageViewer({ src: viewerUrl, alt: name, vector: true });
+  viewer = createImageViewer({ src: viewerUrl, alt: name, vector: true, download: { href: download.getAttribute("href"), name } });
+  download.remove();
   slot.replaceWith(viewer.element);
 }
 

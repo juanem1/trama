@@ -902,9 +902,17 @@ button {
   margin-bottom: 8px;
 }
 
-.viewer-controls .tool[hidden],
-.viewer[data-state="error"] .viewer-controls {
+.viewer-controls .tool[hidden] {
   display: none;
+}
+
+.doc a.tool {
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.doc a.tool:hover {
+  color: var(--ink);
 }
 
 .viewer-level {
