@@ -1,18 +1,21 @@
 // The floating formatting toolbar. Buttons never take focus from the editor
 // on click, so the selection stays where it was.
 
+import { closest, find } from "./dom";
+import type { Editor } from "./editor";
+
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
 
-function shortcutLabel(keys) {
+function shortcutLabel(keys: string) {
   return MAC ? "⌘" + keys.replace("Shift+", "⇧") : "Ctrl+" + keys;
 }
 
-export function createToolbar(toolbar, editor) {
-  const select = toolbar.querySelector("select[data-action]");
-  const buttons = [...toolbar.querySelectorAll("button[data-action]")];
+export function createToolbar(toolbar: HTMLElement, editor: Editor) {
+  const select = find(toolbar, "select[data-action]", HTMLSelectElement);
+  const buttons = [...toolbar.querySelectorAll<HTMLButtonElement>("button[data-action]")];
 
   for (const button of buttons) {
-    const label = button.getAttribute("aria-label");
+    const label = button.getAttribute("aria-label") ?? "";
     const keys = button.dataset.shortcut;
     button.title = keys ? `${label} (${shortcutLabel(keys)})` : label;
     if (keys) {
@@ -22,14 +25,14 @@ export function createToolbar(toolbar, editor) {
 
   // Keep the editor's focus and selection when clicking a button.
   toolbar.addEventListener("mousedown", (event) => {
-    if (event.target.closest("button")) {
+    if (closest(event.target, "button")) {
       event.preventDefault();
     }
   });
 
   toolbar.addEventListener("click", (event) => {
-    const button = event.target.closest("button[data-action]");
-    if (button && !button.disabled) {
+    const button = closest<HTMLButtonElement>(event.target, "button[data-action]");
+    if (button && !button.disabled && button.dataset.action) {
       editor.run(button.dataset.action);
     }
   });
@@ -41,15 +44,15 @@ export function createToolbar(toolbar, editor) {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     if (event.target === select) return;
     const controls = [select, ...buttons].filter((control) => !control.disabled);
-    const index = controls.indexOf(document.activeElement);
+    const index = controls.indexOf(document.activeElement as HTMLButtonElement);
     if (index === -1) return;
     event.preventDefault();
     const next = controls[(index + (event.key === "ArrowRight" ? 1 : controls.length - 1)) % controls.length];
-    next.focus();
+    next?.focus();
   });
 
-  function press(action, pressed, disabled = false) {
-    const button = toolbar.querySelector(`button[data-action="${action}"]`);
+  function press(action: string, pressed: boolean, disabled = false) {
+    const button = find(toolbar, `button[data-action="${action}"]`, HTMLButtonElement);
     if (button.hasAttribute("aria-pressed")) {
       button.setAttribute("aria-pressed", String(pressed));
     }

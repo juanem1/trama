@@ -4,6 +4,9 @@
 const SVG = "http://www.w3.org/2000/svg";
 const STEP = 1.25;
 
+type Shape = [tag: string, attributes: Record<string, string | number>];
+type Point = { x: number; y: number };
+
 const ICONS = {
   zoomOut: [["circle", { cx: 11, cy: 11, r: 6.5 }], ["path", { d: "M20 20l-4.4-4.4" }], ["path", { d: "M8 11h6" }]],
   zoomIn: [["circle", { cx: 11, cy: 11, r: 6.5 }], ["path", { d: "M20 20l-4.4-4.4" }], ["path", { d: "M8 11h6" }], ["path", { d: "M11 8v6" }]],
@@ -15,25 +18,25 @@ const ICONS = {
   fullscreen: [["path", { d: "M14 4h6v6" }], ["path", { d: "M20 4l-6.5 6.5" }], ["path", { d: "M10 20H4v-6" }], ["path", { d: "M4 20l6.5-6.5" }]],
   exitFullscreen: [["path", { d: "M14 4v6h6" }], ["path", { d: "M20 4l-6 6" }], ["path", { d: "M10 20v-6H4" }], ["path", { d: "M4 20l6-6" }]],
   download: [["path", { d: "M12 4v11" }], ["path", { d: "M7.5 10.5L12 15l4.5-4.5" }], ["path", { d: "M5 19.5h14" }]],
-};
+} satisfies Record<string, Shape[]>;
 
-function setIcon(button, shapes) {
+function setIcon(button: HTMLElement, shapes: Shape[]) {
   const svg = document.createElementNS(SVG, "svg");
   const attributes = { viewBox: "0 0 24 24", width: 18, height: 18, fill: "none", stroke: "currentColor", "stroke-width": 1.75, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" };
   for (const [name, value] of Object.entries(attributes)) {
-    svg.setAttribute(name, value);
+    svg.setAttribute(name, String(value));
   }
   for (const [tag, shapeAttributes] of shapes) {
     const shape = document.createElementNS(SVG, tag);
     for (const [name, value] of Object.entries(shapeAttributes)) {
-      shape.setAttribute(name, value);
+      shape.setAttribute(name, String(value));
     }
     svg.append(shape);
   }
   button.replaceChildren(svg);
 }
 
-function control(label, shapes) {
+function control(label: string, shapes: Shape[]) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "tool";
@@ -48,7 +51,17 @@ function control(label, shapes) {
  * `download` (`{ href, name }`) adds a download link to the toolbar.
  * Call `destroy()` when the viewer leaves the page.
  */
-export function createImageViewer({ src, alt, vector = false, download }) {
+export function createImageViewer({
+  src,
+  alt,
+  vector = false,
+  download,
+}: {
+  src: string;
+  alt: string;
+  vector?: boolean;
+  download?: { href: string; name: string };
+}) {
   const image = document.createElement("img");
   image.className = "viewer-image";
   image.alt = alt;
@@ -115,7 +128,7 @@ export function createImageViewer({ src, alt, vector = false, download }) {
     return vector ? scaled : Math.min(scaled, 1);
   }
 
-  function limits() {
+  function limits(): [min: number, max: number] {
     const base = Math.min(fitScale(), 1);
     return [base / 4, Math.max(base, 1) * 16];
   }
@@ -137,7 +150,7 @@ export function createImageViewer({ src, alt, vector = false, download }) {
   }
 
   /** Scales to `next`, keeping the point at (`px`, `py`) from the stage's center in place. */
-  function zoomTo(next, px = 0, py = 0) {
+  function zoomTo(next: number, px = 0, py = 0) {
     const [min, max] = limits();
     const clamped = Math.min(max, Math.max(min, next));
     const ratio = clamped / scale;
@@ -148,12 +161,12 @@ export function createImageViewer({ src, alt, vector = false, download }) {
     render();
   }
 
-  function fromCenter(clientX, clientY) {
+  function fromCenter(clientX: number, clientY: number): [x: number, y: number] {
     const box = stage.getBoundingClientRect();
     return [clientX - box.left - box.width / 2, clientY - box.top - box.height / 2];
   }
 
-  function rotate(by) {
+  function rotate(by: number) {
     rotation = (rotation + by + 360) % 360;
     if (fitted) {
       applyFit();
@@ -229,15 +242,18 @@ export function createImageViewer({ src, alt, vector = false, download }) {
   );
 
   // One pointer pans; two pinch, around the point between them.
-  const pointers = new Map();
-  let gesture = null;
+  const pointers = new Map<number, Point>();
+  let gesture:
+    | { kind: "pan"; from: Point; x: number; y: number }
+    | { kind: "pinch"; distance: number; scale: number; mid: [x: number, y: number]; x: number; y: number }
+    | null = null;
 
   function startGesture() {
     const points = [...pointers.values()];
-    if (points.length === 1) {
-      gesture = { kind: "pan", from: points[0], x, y };
-    } else if (points.length === 2) {
-      const [a, b] = points;
+    const [a, b] = points;
+    if (points.length === 1 && a) {
+      gesture = { kind: "pan", from: a, x, y };
+    } else if (points.length === 2 && a && b) {
       gesture = { kind: "pinch", distance: Math.hypot(a.x - b.x, a.y - b.y), scale, mid: [(a.x + b.x) / 2, (a.y + b.y) / 2], x, y };
     } else {
       gesture = null;
@@ -262,15 +278,15 @@ export function createImageViewer({ src, alt, vector = false, download }) {
     if (!pointers.has(event.pointerId) || gesture === null) {
       return;
     }
-    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    const point = { x: event.clientX, y: event.clientY };
+    pointers.set(event.pointerId, point);
     if (gesture.kind === "pan") {
-      const point = pointers.get(event.pointerId);
       x = gesture.x + point.x - gesture.from.x;
       y = gesture.y + point.y - gesture.from.y;
       fitted = false;
       render();
     } else if (pointers.size === 2) {
-      const [a, b] = [...pointers.values()];
+      const [a, b] = [...pointers.values()] as [Point, Point];
       const [min, max] = limits();
       const next = Math.min(max, Math.max(min, (gesture.scale * Math.hypot(a.x - b.x, a.y - b.y)) / gesture.distance));
       // The point that was under the fingers' midpoint stays under it as they move apart and around.
@@ -284,7 +300,7 @@ export function createImageViewer({ src, alt, vector = false, download }) {
     }
   });
 
-  function endPointer(event) {
+  function endPointer(event: PointerEvent) {
     if (!pointers.delete(event.pointerId)) {
       return;
     }

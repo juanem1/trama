@@ -1,7 +1,7 @@
 // Serializes the editor's DOM back to markdown in a canonical style:
 // ATX headings, `-` bullets, `**strong**`, `_em_`, `~~del~~`, fenced code
 // with ```, GFM tables with pipes on both ends, and `- [ ]` task items.
-// It is the inverse of markdown.js: rendering the output must give back the
+// It is the inverse of markdown.ts: rendering the output must give back the
 // same document. Elements the renderer never produces (b, i, div, span…) are
 // mapped to their closest equivalent or unwrapped.
 
@@ -12,14 +12,21 @@ const BLOCK_TAGS = new Set([
 const WORD = /[\p{L}\p{N}]/u;
 const ZERO_WIDTH = /\u200b/g;
 
-function isBlock(node) {
-  return node.nodeType === Node.ELEMENT_NODE && BLOCK_TAGS.has(node.tagName);
+type InlineKind = "text" | "strong" | "em" | "del" | "code" | "link" | "image" | "break" | "wrapper";
+
+interface Group {
+  kind: InlineKind;
+  nodes: Node[];
 }
 
-function inlineKind(node) {
+function isBlock(node: Node): node is HTMLElement {
+  return node.nodeType === Node.ELEMENT_NODE && BLOCK_TAGS.has((node as Element).tagName);
+}
+
+function inlineKind(node: Node): InlineKind | null {
   if (node.nodeType === Node.TEXT_NODE) return "text";
   if (node.nodeType !== Node.ELEMENT_NODE) return null;
-  switch (node.tagName) {
+  switch ((node as Element).tagName) {
     case "STRONG":
     case "B":
       return "strong";
@@ -45,16 +52,16 @@ function inlineKind(node) {
 
 // ---------------------------------------------------------------- inline
 
-function cleanText(text) {
+function cleanText(text: string) {
   return text.replace(ZERO_WIDTH, "").replace(/\u00a0/g, " ");
 }
 
-function escapeText(text, before, after, inLabel) {
+function escapeText(text: string, before: string, after: string, inLabel: boolean) {
   let out = "";
   for (let i = 0; i < text.length; i++) {
-    const char = text[i];
-    const prev = i > 0 ? text[i - 1] : before;
-    const next = i + 1 < text.length ? text[i + 1] : after;
+    const char = text.charAt(i);
+    const prev = i > 0 ? text.charAt(i - 1) : before;
+    const next = i + 1 < text.length ? text.charAt(i + 1) : after;
     if (char === "\\" || char === "*" || char === "`" || char === "~") {
       out += "\\" + char;
     } else if (char === "[" || char === "]") {
@@ -74,7 +81,7 @@ function escapeText(text, before, after, inLabel) {
   return out;
 }
 
-function inlineCode(text) {
+function inlineCode(text: string) {
   const code = cleanText(text).replace(/\n/g, " ");
   if (code === "") return "";
   let longest = 0;
@@ -86,7 +93,7 @@ function inlineCode(text) {
   return pad ? `${fence} ${code} ${fence}` : `${fence}${code}${fence}`;
 }
 
-function escapeDestination(url) {
+function escapeDestination(url: string) {
   if (/[ \t]/.test(url) && !/[<>\n\\]/.test(url)) {
     return `<${url}>`;
   }
@@ -95,25 +102,25 @@ function escapeDestination(url) {
     .replace(/[\s<>]/g, (char) => encodeURIComponent(char));
 }
 
-function escapeTitle(title) {
+function escapeTitle(title: string) {
   return title.replace(/[\\"]/g, (char) => "\\" + char);
 }
 
-function escapeLabel(text) {
+function escapeLabel(text: string) {
   return text.replace(/[\\[\]]/g, (char) => "\\" + char);
 }
 
-function firstChar(node) {
+function firstChar(node: Node | undefined) {
   return cleanText(node?.textContent ?? "").charAt(0);
 }
 
 /** Merges adjacent siblings of the same mark, so `<b>a</b><b>b</b>` becomes `**ab**`. */
-function coalesce(nodes) {
-  const groups = [];
+function coalesce(nodes: Node[]) {
+  const groups: Group[] = [];
   for (const node of nodes) {
     const kind = inlineKind(node);
     if (kind === null) continue;
-    if (kind === "text" && cleanText(node.data) === "" && node.data !== "") {
+    if (kind === "text" && cleanText((node as Text).data) === "" && (node as Text).data !== "") {
       continue;
     }
     const last = groups[groups.length - 1];
@@ -126,26 +133,26 @@ function coalesce(nodes) {
   return groups;
 }
 
-function childrenOf(group) {
+function childrenOf(group: Group) {
   return group.nodes.flatMap((node) => [...node.childNodes]);
 }
 
 /** Wraps `inner` in a delimiter, moving edge whitespace outside so it still parses as emphasis. */
-function wrap(inner, delimiter) {
-  const match = /^(\s*)([\s\S]*?)(\s*)$/.exec(inner);
+function wrap(inner: string, delimiter: string) {
+  // Always matches.
+  const match = /^(\s*)([\s\S]*?)(\s*)$/.exec(inner) as RegExpExecArray;
   if (match[2] === "") return inner;
   return `${match[1]}${delimiter}${match[2]}${delimiter}${match[3]}`;
 }
 
-function serializeInline(nodes, out = { text: "" }, after = "", inLabel = false) {
+function serializeInline(nodes: Node[], out = { text: "" }, after = "", inLabel = false): { text: string } {
   const groups = coalesce(nodes);
-  for (let g = 0; g < groups.length; g++) {
-    const group = groups[g];
+  for (const [g, group] of groups.entries()) {
     const before = out.text.slice(-1);
-    const next = g + 1 < groups.length ? firstChar(groups[g + 1].nodes[0]) : after;
+    const next = g + 1 < groups.length ? firstChar(groups[g + 1]?.nodes[0]) : after;
     switch (group.kind) {
       case "text":
-        out.text += escapeText(cleanText(group.nodes.map((node) => node.data).join("")), before, next, inLabel);
+        out.text += escapeText(cleanText(group.nodes.map((node) => (node as Text).data).join("")), before, next, inLabel);
         break;
       case "strong": {
         const inner = serializeInline(childrenOf(group), { text: "" }, next, inLabel).text;
@@ -168,7 +175,7 @@ function serializeInline(nodes, out = { text: "" }, after = "", inLabel = false)
         out.text += inlineCode(group.nodes.map((node) => node.textContent).join(""));
         break;
       case "link": {
-        const link = group.nodes[0];
+        const link = group.nodes[0] as Element;
         const href = link.getAttribute("href");
         if (!href) {
           serializeInline([...link.childNodes], out, next, inLabel);
@@ -185,7 +192,7 @@ function serializeInline(nodes, out = { text: "" }, after = "", inLabel = false)
         break;
       }
       case "image": {
-        const image = group.nodes[0];
+        const image = group.nodes[0] as Element;
         const src = image.getAttribute("src");
         if (!src) break;
         const title = image.getAttribute("title");
@@ -197,7 +204,7 @@ function serializeInline(nodes, out = { text: "" }, after = "", inLabel = false)
         out.text += "\\\n";
         break;
       default:
-        serializeInline([...group.nodes[0].childNodes], out, next, inLabel);
+        serializeInline([...(group.nodes[0]?.childNodes ?? [])], out, next, inLabel);
     }
   }
   return out;
@@ -207,7 +214,7 @@ function serializeInline(nodes, out = { text: "" }, after = "", inLabel = false)
 const DELIMITER_ROW = /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
 
 /** Escapes what would start a block at the beginning of a line. */
-function escapeLineStart(line) {
+function escapeLineStart(line: string) {
   if (/^(?:#{1,6}(?:[ \t]|$)|[-+](?:[ \t]|$)|-+[ \t]*$|=+[ \t]*$|~{3,}|>)/.test(line) || DELIMITER_ROW.test(line)) {
     return "\\" + line;
   }
@@ -215,12 +222,12 @@ function escapeLineStart(line) {
 }
 
 /** True if `line` ends in a hard break: an odd number of trailing backslashes. */
-function endsWithBreak(line) {
+function endsWithBreak(line: string) {
   return /(?:^|[^\\])(?:\\\\)*\\$/.test(line);
 }
 
 /** Inline content as paragraph lines: soft breaks kept, edges trimmed, block starts escaped. */
-function inlineText(nodes) {
+function inlineText(nodes: Node[]) {
   const lines = serializeInline(nodes)
     .text.split("\n")
     .map((line) => line.trim())
@@ -228,22 +235,23 @@ function inlineText(nodes) {
     .map(escapeLineStart);
   // A hard break at the very end has nothing to break before.
   const last = lines.length - 1;
-  if (last >= 0 && endsWithBreak(lines[last])) {
-    lines[last] = lines[last].slice(0, -1).trimEnd();
+  const tail = lines[last];
+  if (tail !== undefined && endsWithBreak(tail)) {
+    lines[last] = tail.slice(0, -1).trimEnd();
     if (lines[last] === "") lines.pop();
   }
   return lines.join("\n");
 }
 
 /** Inline content on a single line: line breaks become spaces. */
-function oneLine(nodes) {
+function oneLine(nodes: Node[]) {
   return inlineText(nodes)
     .split("\n")
     .map((line) => (endsWithBreak(line) ? line.slice(0, -1).trimEnd() : line))
     .join(" ");
 }
 
-function headingText(nodes) {
+function headingText(nodes: Node[]) {
   const text = oneLine(nodes);
   // A closing sequence of `#` would be stripped by the parser.
   return text.endsWith("#") ? text.slice(0, -1) + "\\#" : text;
@@ -251,11 +259,11 @@ function headingText(nodes) {
 
 // ---------------------------------------------------------------- blocks
 
-function codeText(node) {
+function codeText(node: Node): string {
   let text = "";
   for (const child of node.childNodes) {
     if (child.nodeType === Node.TEXT_NODE) {
-      text += child.data;
+      text += (child as Text).data;
     } else if (child.nodeName === "BR") {
       text += "\n";
     } else if (child.nodeType === Node.ELEMENT_NODE) {
@@ -267,14 +275,14 @@ function codeText(node) {
 }
 
 /** The plain text of a code block, as written between its fences. */
-export function codeBlockText(pre) {
-  let last = pre;
+export function codeBlockText(pre: Node) {
+  let last: Node = pre;
   while (last.lastChild) last = last.lastChild;
   // A trailing <br> is the browser's placeholder that makes an empty last line editable.
   return codeText(pre).replace(ZERO_WIDTH, "").replace(last.nodeName === "BR" ? /\n$/ : /$^/, "");
 }
 
-function codeBlock(pre) {
+function codeBlock(pre: HTMLElement) {
   const code = pre.querySelector("code");
   const text = codeBlockText(pre);
   const language = code?.dataset.language ?? "";
@@ -284,40 +292,40 @@ function codeBlock(pre) {
   return `${fence}${language}\n${text === "" ? "" : text + "\n"}${fence}`;
 }
 
-function indent(text, first, rest) {
+function indent(text: string, first: string, rest: string) {
   return text
     .split("\n")
     .map((line, index) => (line === "" ? "" : (index === 0 ? first : rest) + line))
     .join("\n");
 }
 
-function isCheckbox(node) {
-  return node?.nodeName === "INPUT" && node.type === "checkbox";
+function isCheckbox(node: Node | undefined): node is HTMLInputElement {
+  return node?.nodeName === "INPUT" && (node as HTMLInputElement).type === "checkbox";
 }
 
-function listBlock(list, marker) {
+function listBlock(list: HTMLElement, marker: string): string {
   const ordered = list.tagName === "OL";
   const start = Number(list.getAttribute("start") ?? 1);
   let number = Number.isInteger(start) && start >= 0 ? start : 1;
-  const items = [];
+  const items: Node[][] = [];
   for (const child of list.childNodes) {
     if (child.nodeName === "LI") {
       items.push([...child.childNodes]);
     } else if (child.nodeName === "UL" || child.nodeName === "OL") {
       // Some browsers nest a list directly in a list; it belongs to the item before it.
       if (items.length === 0) items.push([]);
-      items[items.length - 1].push(child);
-    } else if (child.nodeType === Node.TEXT_NODE ? cleanText(child.data).trim() !== "" : child.nodeType === Node.ELEMENT_NODE) {
+      items[items.length - 1]?.push(child);
+    } else if (child.nodeType === Node.TEXT_NODE ? cleanText((child as Text).data).trim() !== "" : child.nodeType === Node.ELEMENT_NODE) {
       items.push([child]);
     }
   }
   const loose = items.some((nodes) => nodes.some((node) => node.nodeName === "P"));
 
-  const out = [];
+  const out: string[] = [];
   for (const nodes of items) {
     const prefix = ordered ? `${number++}${marker} ` : `${marker} `;
-    const first = nodes.findIndex((node) => node.nodeType !== Node.TEXT_NODE || cleanText(node.data).trim() !== "");
-    const task = isCheckbox(nodes[first]) ? nodes.splice(first, 1)[0] : null;
+    const first = nodes.findIndex((node) => node.nodeType !== Node.TEXT_NODE || cleanText((node as Text).data).trim() !== "");
+    const task = isCheckbox(nodes[first]) ? (nodes.splice(first, 1)[0] as HTMLInputElement) : null;
     let body = blocksOf(nodes).join(loose ? "\n\n" : "\n");
     if (task) {
       body = `[${task.checked ? "x" : " "}]${body === "" ? "" : " " + body}`;
@@ -330,30 +338,30 @@ function listBlock(list, marker) {
   return out.join(loose ? "\n\n" : "\n");
 }
 
-function tableCell(cell) {
+function tableCell(cell: Element | undefined) {
   // Pipes split cells, even inside code spans, where GFM unescapes `\|` too.
   return cell ? oneLine([...cell.childNodes]).replace(/\|/g, "\\|") : "";
 }
 
-const DELIMITERS = { left: ":--", center: ":-:", right: "--:" };
+const DELIMITERS: Record<string, string> = { left: ":--", center: ":-:", right: "--:" };
 
-function tableBlock(table) {
+function tableBlock(table: HTMLElement) {
   const rows = [...table.querySelectorAll("tr")]
     .filter((row) => row.closest("table") === table)
-    .map((row) => [...row.children].filter((cell) => cell.nodeName === "TH" || cell.nodeName === "TD"))
+    .map((row) => [...row.children].filter((cell): cell is HTMLElement => cell.nodeName === "TH" || cell.nodeName === "TD"))
     .filter((cells) => cells.length > 0);
   if (rows.length === 0) return "";
-  const [head, ...body] = rows;
-  const line = (cells) => `| ${cells.join(" | ")} |`;
-  const fit = (cells) => Array.from({ length: head.length }, (_, i) => tableCell(cells[i]));
+  const [head = [], ...body] = rows;
+  const line = (cells: string[]) => `| ${cells.join(" | ")} |`;
+  const fit = (cells: Element[]) => Array.from({ length: head.length }, (_, i) => tableCell(cells[i]));
   return [
     line(fit(head)),
-    line(head.map((cell) => DELIMITERS[cell.dataset.align] ?? "---")),
+    line(head.map((cell) => DELIMITERS[cell.dataset.align ?? ""] ?? "---")),
     ...body.map((cells) => line(fit(cells))),
   ].join("\n");
 }
 
-function blockOf(node, alternate) {
+function blockOf(node: HTMLElement, alternate: boolean): string {
   switch (node.tagName) {
     case "H1":
     case "H2":
@@ -385,11 +393,11 @@ function blockOf(node, alternate) {
 }
 
 /** Serializes a mix of inline runs (as paragraphs) and block elements into block strings. */
-function blocksOf(nodes) {
-  const blocks = [];
-  let run = [];
+function blocksOf(nodes: Node[]): string[] {
+  const blocks: string[] = [];
+  let run: Node[] = [];
   // Two lists of the same type in a row would merge into one unless their markers differ.
-  let previousList = null;
+  let previousList: string | null = null;
   let alternate = false;
   const flush = () => {
     if (run.length > 0) {
@@ -420,7 +428,7 @@ function blocksOf(nodes) {
 }
 
 /** Serializes the children of `root` into markdown. */
-export function serializeMarkdown(root) {
+export function serializeMarkdown(root: Node) {
   const blocks = blocksOf([...root.childNodes]);
   return blocks.length === 0 ? "" : blocks.join("\n\n") + "\n";
 }

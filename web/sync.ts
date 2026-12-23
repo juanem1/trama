@@ -1,19 +1,28 @@
 // When the desktop app syncs, from the settings dialog. Only the desktop app shows this section.
 
-const manual = document.getElementById("sync-manual");
-const onChange = document.getElementById("sync-on-change");
-const interval = document.getElementById("sync-interval");
-const error = document.getElementById("sync-error");
+import { byId } from "./dom";
+
+/** The body of `/_desktop/sync-settings`. */
+export interface SyncSettings {
+  manual: boolean;
+  on_change: boolean;
+  interval_secs: number;
+}
+
+const manual = byId("sync-manual", HTMLInputElement);
+const onChange = byId("sync-on-change", HTMLInputElement);
+const interval = byId("sync-interval", HTMLInputElement);
+const error = byId("sync-error");
 
 /** The last settings the app accepted. */
-let saved = null;
+let saved: SyncSettings | null = null;
 
-function showError(message) {
+function showError(message: string) {
   error.textContent = message;
   error.hidden = !message;
 }
 
-function show(settings) {
+function show(settings: SyncSettings) {
   saved = settings;
   manual.checked = settings.manual;
   onChange.checked = settings.on_change;
@@ -25,7 +34,7 @@ function show(settings) {
   window.dispatchEvent(new CustomEvent("trama:sync-settings", { detail: settings }));
 }
 
-async function request(method, body) {
+async function request(method: "GET" | "POST", body?: SyncSettings): Promise<SyncSettings> {
   const response = await fetch("/_desktop/sync-settings", {
     method,
     headers: body === undefined ? { Accept: "application/json" } : { Accept: "application/json", "Content-Type": "application/json" },
@@ -43,13 +52,13 @@ export async function loadSyncSettings() {
   try {
     show(await request("GET"));
   } catch (problem) {
-    showError(problem.message);
+    showError((problem as Error).message);
   }
 }
 
 async function save() {
   if (saved === null) return;
-  const settings = {
+  const settings: SyncSettings = {
     manual: manual.checked,
     on_change: onChange.checked,
     interval_secs: Number(interval.value),
@@ -62,7 +71,7 @@ async function save() {
   try {
     show(await request("POST", settings));
   } catch (problem) {
-    showError(problem.message);
+    showError((problem as Error).message);
     // The app keeps the previous settings: show them, except the value being corrected.
     manual.checked = saved.manual;
     onChange.checked = saved.on_change;

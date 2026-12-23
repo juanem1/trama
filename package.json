@@ -5,16 +5,17 @@
   "type": "module",
   "license": "MIT",
   "scripts": {
-    "dev": "wrangler dev",
-    "deploy": "bun scripts/deploy.ts",
+    "build:web": "bun build web/app.ts --target=browser --check --external=/config.js --outfile=public/app.js",
+    "dev": "bun run build:web && bun run --parallel dev:web dev:worker",
+    "dev:web": "bun run build:web --watch --no-clear-screen",
+    "dev:worker": "wrangler dev",
+    "deploy": "bun run build:web && bun scripts/deploy.ts",
     "types": "wrangler types --strict-vars=false --env-file /dev/null",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "bun check && bun check -p web",
     "db:migrate:local": "wrangler d1 migrations apply trama --local",
-    "db:migrate:remote": "wrangler d1 migrations apply trama --remote -c wrangler.local.jsonc",
-    "vendor": "mkdir -p public/vendor && sed '/sourceMappingURL/d' node_modules/marked/lib/marked.esm.js > public/vendor/marked.esm.js"
+    "db:migrate:remote": "wrangler d1 migrations apply trama --remote -c wrangler.local.jsonc"
   },
   "devDependencies": {
-    "typescript": "^7.0.2",
     "wrangler": "^4.170.0"
   },
   "dependencies": {

@@ -67,7 +67,7 @@ Wrangler ignores `.env` when a `.dev.vars` file exists: delete `.dev.vars` and m
 
 ## 4. Apply migrations and deploy
 
-Apply the database migrations to the remote D1 database, then deploy the Worker and static assets:
+Apply the database migrations to the remote D1 database, then deploy the Worker and static assets. `bun run deploy` first builds the UI from `web/` into `public/app.js`, and stops before deploying if it has type errors:
 
 ```sh
 bun run db:migrate:remote

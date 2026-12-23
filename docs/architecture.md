@@ -93,11 +93,11 @@ flowchart LR
 
 - **Runtime:** Cloudflare Workers (`workerd`). Bun APIs (`Bun.*`) are **not** available at runtime. Use Web Platform APIs (Fetch, WebCrypto, Streams).
 - **Tooling:** Bun is the package manager, test runner, and script runner. `wrangler` handles local dev, D1 migrations, type generation, and deploys.
-- **Frontend:** plain ES modules in `public/`, with no build step. Workers Static Assets serves them directly, in single-page application mode, and the Worker runs first only for `/api/*`, `/files/*`, `/mcp`, and `/config.js`.
+- **Frontend:** TypeScript modules in `web/`, without a framework. `bun run build:web` type-checks them and bundles them, with `marked`, into `public/app.js`, which is generated and ignored by git; `bun run dev`, `bun run deploy`, and the desktop app run it first. `/config.js` stays out of the bundle: it is generated on each request. Workers Static Assets serves `public/` directly, in single-page application mode, and the Worker runs first only for `/api/*`, `/files/*`, `/mcp`, and `/config.js`.
 
 ## Desktop app (macOS)
 
-`desktop/` is a Tauri app that runs the same UI on a local folder, offline, and syncs the folder with the server. It changes nothing in the Worker or in `public/`.
+`desktop/` is a Tauri app that runs the same UI on a local folder, offline, and syncs the folder with the server. It changes nothing in the Worker or in the UI: it builds `web/` like the Worker does and embeds `public/`.
 
 ```mermaid
 flowchart LR
@@ -121,6 +121,7 @@ flowchart LR
 
 ```
 src/          Worker source (router, auth, api, mcp, storage)
+web/          UI source (TypeScript), bundled into public/app.js
 public/       Static assets served by Workers Static Assets
 migrations/   D1 SQL migrations
 scripts/      Tooling run with Bun (deploy)

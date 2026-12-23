@@ -1,16 +1,22 @@
 // The search dialog, on Cmd/Ctrl+Shift+F. Names match as you type, from the list the drawer
 // shows; documents whose content matches come from `/api/search`, below them.
 
+import { byId, closest } from "./dom";
+import type { FileMeta, ListItem, SearchResult } from "./types";
+
+/** An item the dialog lists: one from the drawer, or a document whose content matches. */
+export type SearchItem = { kind: "doc"; path: string; title: string } | (FileMeta & { kind: "file" });
+
 const CONTENT_DELAY = 150;
 const MAX_NAME_RESULTS = 8;
 const MAX_CONTENT_RESULTS = 10;
 
-const dialog = document.getElementById("search-dialog");
-const input = document.getElementById("search-input");
-const list = document.getElementById("search-results");
-const note = document.getElementById("search-note");
+const dialog = byId("search-dialog", HTMLDialogElement);
+const input = byId("search-input", HTMLInputElement);
+const list = byId("search-results");
+const note = byId("search-note");
 
-function el(tag, attributes = {}, children = []) {
+function el(tag: string, attributes: Record<string, string> = {}, children: (Node | string)[] = []) {
   const node = document.createElement(tag);
   for (const [name, value] of Object.entries(attributes)) {
     node.setAttribute(name, value);
@@ -19,16 +25,16 @@ function el(tag, attributes = {}, children = []) {
   return node;
 }
 
-function baseName(path) {
+function baseName(path: string) {
   return path.slice(path.lastIndexOf("/") + 1);
 }
 
-function termsOf(query) {
+function termsOf(query: string) {
   return query.toLowerCase().split(/\s+/).filter((term) => term !== "");
 }
 
 /** A markdown excerpt as one line of plain text. Excerpts can cut a construct in half. */
-export function plainText(markdown) {
+export function plainText(markdown: string) {
   return markdown
     .replace(/!?\[([^\]]*)\]\([^)\s]*\)?/g, "$1")
     .split("\n")
@@ -50,7 +56,7 @@ export function plainText(markdown) {
 }
 
 /** How well an item's name matches every term, or -1. Its name counts more than its folder. */
-function nameScore(item, terms) {
+function nameScore(item: ListItem, terms: string[]) {
   const name = (item.kind === "doc" ? item.title : baseName(item.path)).toLowerCase();
   const path = item.path.toLowerCase();
   let score = 0;
@@ -67,16 +73,26 @@ function nameScore(item, terms) {
  * `items()` returns the drawer's documents and files, `search(query)` the content matches,
  * `open(path)` shows one, and `icon(item)` draws its icon.
  */
-export function createSearch({ items, search, open, icon }) {
-  let names = [];
-  let contents = [];
-  let contentState = "idle";
-  let options = [];
+export function createSearch({
+  items,
+  search,
+  open,
+  icon,
+}: {
+  items: () => ListItem[];
+  search: (query: string) => Promise<SearchResult[]>;
+  open: (path: string) => void;
+  icon: (item: SearchItem) => Node;
+}) {
+  let names: ListItem[] = [];
+  let contents: SearchResult[] = [];
+  let contentState: "idle" | "loading" | "done" | "error" = "idle";
+  let options: HTMLElement[] = [];
   let active = -1;
-  let timer = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   let requests = 0;
 
-  function setActive(index) {
+  function setActive(index: number) {
     options[active]?.setAttribute("aria-selected", "false");
     active = index;
     const option = options[active];
@@ -89,7 +105,7 @@ export function createSearch({ items, search, open, icon }) {
     }
   }
 
-  function option(item, detail) {
+  function option(item: SearchItem, detail: string) {
     const title = item.kind === "file" ? baseName(item.path) : item.title;
     return el("div", { class: "search-option", role: "option", id: `search-option-${options.length}`, "aria-selected": "false", "data-path": item.path, title: item.path }, [
       icon(item),
@@ -100,7 +116,7 @@ export function createSearch({ items, search, open, icon }) {
     ]);
   }
 
-  function group(id, label, entries) {
+  function group(id: string, label: string, entries: [item: SearchItem, detail: string][]) {
     const nodes = entries.map(([item, detail]) => {
       const node = option(item, detail);
       options.push(node);
@@ -140,7 +156,7 @@ export function createSearch({ items, search, open, icon }) {
     const query = input.value.trim();
     const terms = termsOf(query);
     names = terms.length === 0 ? [] : items()
-      .map((item) => [nameScore(item, terms), item])
+      .map((item): [score: number, item: ListItem] => [nameScore(item, terms), item])
       .filter(([score]) => score >= 0)
       .sort(([a, x], [b, y]) => b - a || (x.path < y.path ? -1 : x.path > y.path ? 1 : 0))
       .slice(0, MAX_NAME_RESULTS)
@@ -155,7 +171,7 @@ export function createSearch({ items, search, open, icon }) {
       contents = [];
     } else {
       timer = setTimeout(async () => {
-        let results;
+        let results: SearchResult[] | null;
         try {
           results = await search(query);
         } catch (error) {
@@ -172,7 +188,12 @@ export function createSearch({ items, search, open, icon }) {
     render();
   }
 
-  function choose(index) {
+  function optionIndex(target: EventTarget | null) {
+    const node = closest(target, '[role="option"]');
+    return node ? options.indexOf(node) : -1;
+  }
+
+  function choose(index: number) {
     const path = options[index]?.dataset.path;
     if (path !== undefined) {
       dialog.close();
@@ -198,10 +219,10 @@ export function createSearch({ items, search, open, icon }) {
   // Keep focus in the field: the pointer moves the active option and chooses it.
   list.addEventListener("mousedown", (event) => event.preventDefault());
   list.addEventListener("mousemove", (event) => {
-    const index = options.indexOf(event.target.closest('[role="option"]'));
+    const index = optionIndex(event.target);
     if (index !== -1 && index !== active) setActive(index);
   });
-  list.addEventListener("click", (event) => choose(options.indexOf(event.target.closest('[role="option"]'))));
+  list.addEventListener("click", (event) => choose(optionIndex(event.target)));
 
   // A click on the backdrop lands on the dialog itself.
   dialog.addEventListener("click", (event) => {

@@ -3,9 +3,25 @@
 // Formatting commands and autoformat change the DOM directly; undo and redo
 // use our own snapshots so they work the same way for every change.
 
-import { checkbox, renderMarkdown, safeHref, safeImageSrc } from "./markdown.js";
-import { codeBlockText } from "./serialize.js";
-import { createSlashMenu, matchCommands } from "./slash.js";
+import { closest } from "./dom";
+import { checkbox, renderMarkdown, safeHref, safeImageSrc } from "./markdown";
+import { codeBlockText } from "./serialize";
+import { createSlashMenu, matchCommands } from "./slash";
+
+export interface EditorOptions {
+  onChange: () => void;
+  onSave: () => unknown;
+  onOpenLink: (link: HTMLAnchorElement) => void;
+  onState?: () => void;
+  /** `range` is where the images go, taken before the picker opens. */
+  onPickImages?: (range: Range | null) => void;
+  onDropFiles?: (files: File[], range: Range) => void;
+}
+
+export interface EditorImage {
+  src: string;
+  alt: string;
+}
 
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
 const TEXT_BLOCKS = "p, h1, h2, h3, h4, h5, h6, li, pre, th, td, div";
@@ -17,24 +33,52 @@ const DROP_TAGS = new Set([
 const HISTORY_LIMIT = 200;
 const TYPING_PAUSE = 1000;
 
-function isMod(event) {
+function isMod(event: KeyboardEvent | MouseEvent) {
   return MAC ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
 }
 
-function element(node) {
-  return node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement ?? null;
+// The editor only holds HTML elements, so its elements are typed as HTMLElement.
+function element(node: Node | null | undefined): HTMLElement | null {
+  return node?.nodeType === Node.ELEMENT_NODE ? (node as HTMLElement) : node?.parentElement ?? null;
+}
+
+function isElement(node: Node): node is Element {
+  return node.nodeType === Node.ELEMENT_NODE;
+}
+
+/** The selection; `getSelection()` is only null in a frame without a browsing context. */
+function currentSelection(): Selection {
+  const selection = window.getSelection();
+  if (!selection) throw new Error("No selection");
+  return selection;
+}
+
+/** The parent of a node that always has one, such as a list item or a table cell. */
+function parentOf(node: Node): HTMLElement {
+  const parent = node.parentElement;
+  if (!parent) throw new Error("Node without a parent");
+  return parent;
+}
+
+/** The table a row or cell is in. */
+function tableOf(node: Element): HTMLTableElement {
+  const table = node.closest("table");
+  if (!table) throw new Error("Cell outside a table");
+  return table;
 }
 
 /** A task item's checkbox: an <input> that is the first thing in an <li>. */
-function isTaskBox(node) {
+function isTaskBox(target: EventTarget | null | undefined): boolean {
+  // Checked to be an <input> before anything else is read.
+  const node = target as HTMLInputElement | null | undefined;
   if (node?.nodeName !== "INPUT" || node.type !== "checkbox" || node.parentElement?.tagName !== "LI") return false;
   for (let previous = node.previousSibling; previous; previous = previous.previousSibling) {
-    if (previous.nodeType !== Node.TEXT_NODE || previous.data.replace(/[\u200b\s]/g, "") !== "") return false;
+    if (previous.nodeType !== Node.TEXT_NODE || (previous as Text).data.replace(/[\u200b\s]/g, "") !== "") return false;
   }
   return true;
 }
 
-function isEmpty(block) {
+function isEmpty(block: Element) {
   return block.textContent.replace(/[\u200b\s]/g, "") === "" && !block.querySelector("img");
 }
 
@@ -44,27 +88,27 @@ function emptyParagraph() {
   return p;
 }
 
-function setCaret(node, offset) {
+function setCaret(node: Node, offset: number) {
   const range = document.createRange();
   range.setStart(node, offset);
   range.collapse(true);
-  const selection = window.getSelection();
+  const selection = currentSelection();
   selection.removeAllRanges();
   selection.addRange(range);
 }
 
 /** Merges the text nodes next to `text` into it, keeping the caret at `offset`. Returns the new offset. */
-function joinTextSiblings(text, offset) {
+function joinTextSiblings(text: Text, offset: number) {
   let merged = false;
   while (text.previousSibling?.nodeType === Node.TEXT_NODE) {
-    const previous = text.previousSibling;
+    const previous = text.previousSibling as Text;
     text.insertData(0, previous.data);
     offset += previous.data.length;
     previous.remove();
     merged = true;
   }
   while (text.nextSibling?.nodeType === Node.TEXT_NODE) {
-    const next = text.nextSibling;
+    const next = text.nextSibling as Text;
     text.appendData(next.data);
     next.remove();
     merged = true;
@@ -77,16 +121,16 @@ function joinTextSiblings(text, offset) {
  * Runs `change`, which may move the nodes around the selection, and puts the
  * selection back. A selection on `from` itself moves to `to`.
  */
-function keepSelection(change, from = null, to = null) {
-  const selection = window.getSelection();
-  const map = (node) => (node === from ? to : node);
-  const saved = selection.rangeCount > 0
+function keepSelection(change: () => void, from: Node | null = null, to: Node | null = null) {
+  const selection = currentSelection();
+  const map = (node: Node | null) => (node === from ? to : node);
+  const saved: [Node | null, number, Node | null, number] | null = selection.rangeCount > 0
     ? [map(selection.anchorNode), selection.anchorOffset, map(selection.focusNode), selection.focusOffset]
     : null;
   change();
   if (saved && saved[0]?.isConnected && saved[2]?.isConnected) {
     try {
-      selection.setBaseAndExtent(...saved);
+      selection.setBaseAndExtent(saved[0], saved[1], saved[2], saved[3]);
     } catch {
       // The offsets no longer fit; keep whatever selection the change left.
     }
@@ -94,14 +138,14 @@ function keepSelection(change, from = null, to = null) {
 }
 
 /** An empty block needs a <br> to have a line to put the caret on. */
-function fill(block) {
+function fill<T extends Element>(block: T): T {
   if (block.textContent.replace(/\u200b/g, "") === "" && !block.querySelector("br, img")) {
     block.replaceChildren(document.createElement("br"));
   }
   return block;
 }
 
-function replaceTag(node, tag) {
+function replaceTag(node: Element, tag: string) {
   const replacement = document.createElement(tag);
   keepSelection(() => {
     replacement.append(...node.childNodes);
@@ -111,10 +155,10 @@ function replaceTag(node, tag) {
 }
 
 /** Inserts plain text at a collapsed range and puts the caret after it. */
-function insertText(range, text) {
+function insertText(range: Range, text: string) {
   const node = range.startContainer;
   if (node.nodeType === Node.TEXT_NODE) {
-    node.insertData(range.startOffset, text);
+    (node as Text).insertData(range.startOffset, text);
     setCaret(node, range.startOffset + text.length);
     return;
   }
@@ -123,6 +167,7 @@ function insertText(range, text) {
   setCaret(inserted, text.length);
 }
 
+/** A code block, whose first child is always its <code>. */
 function codeBlock(language = "") {
   const pre = document.createElement("pre");
   const code = document.createElement("code");
@@ -133,28 +178,30 @@ function codeBlock(language = "") {
 }
 
 const SVG = "http://www.w3.org/2000/svg";
-const COPY_ICON = [["rect", { x: 8.5, y: 8.5, width: 11, height: 11, rx: 2 }], ["path", { d: "M15.5 8.5V6.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2" }]];
-const CHECK_ICON = [["path", { d: "M5 12.5l4.5 4.5L19 7.5" }]];
+type IconShape = [string, Record<string, string | number>];
 
-function svgIcon(shapes) {
+const COPY_ICON: IconShape[] = [["rect", { x: 8.5, y: 8.5, width: 11, height: 11, rx: 2 }], ["path", { d: "M15.5 8.5V6.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2" }]];
+const CHECK_ICON: IconShape[] = [["path", { d: "M5 12.5l4.5 4.5L19 7.5" }]];
+
+function svgIcon(shapes: IconShape[]) {
   const svg = document.createElementNS(SVG, "svg");
   const attributes = { viewBox: "0 0 24 24", width: 16, height: 16, fill: "none", stroke: "currentColor", "stroke-width": 1.75, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" };
-  for (const [name, value] of Object.entries(attributes)) svg.setAttribute(name, value);
+  for (const [name, value] of Object.entries(attributes)) svg.setAttribute(name, String(value));
   for (const [tag, shapeAttributes] of shapes) {
     const shape = document.createElementNS(SVG, tag);
-    for (const [name, value] of Object.entries(shapeAttributes)) shape.setAttribute(name, value);
+    for (const [name, value] of Object.entries(shapeAttributes)) shape.setAttribute(name, String(value));
     svg.append(shape);
   }
   return svg;
 }
 
 /** Text of a code block or part of one, where <br> is a line break. */
-function codeText(node) {
+function codeText(node: Node) {
   let text = "";
   const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
   while (walker.nextNode()) {
     const current = walker.currentNode;
-    if (current.nodeType === Node.TEXT_NODE) text += current.data;
+    if (current.nodeType === Node.TEXT_NODE) text += (current as Text).data;
     else if (current.nodeName === "BR") text += "\n";
   }
   return text;
@@ -164,32 +211,34 @@ function codeText(node) {
 
 const ALIGNMENTS = ["left", "center", "right"];
 
-function rowsOf(table) {
+function rowsOf(table: HTMLTableElement) {
   return [...table.querySelectorAll("tr")].filter((row) => row.closest("table") === table);
 }
 
-function columnCount(table) {
+function columnCount(table: HTMLTableElement) {
   return Math.max(0, ...rowsOf(table).map((row) => row.cells.length));
 }
 
-function columnOf(cell) {
-  return [...cell.parentElement.cells].indexOf(cell);
+function columnOf(cell: HTMLTableCellElement) {
+  return [...(parentOf(cell) as HTMLTableRowElement).cells].indexOf(cell);
 }
 
 /** A column's alignment is the one of its header cell. */
-function alignOf(table, index) {
+function alignOf(table: HTMLTableElement, index: number) {
   const align = rowsOf(table)[0]?.cells[index]?.dataset.align;
-  return ALIGNMENTS.includes(align) ? align : null;
+  return align !== undefined && ALIGNMENTS.includes(align) ? align : null;
 }
 
-function newCell(tag, align) {
+type CellTag = "th" | "td";
+
+function newCell(tag: CellTag, align?: string | null) {
   const cell = document.createElement(tag);
   if (align) cell.dataset.align = align;
   cell.append(document.createElement("br"));
   return cell;
 }
 
-function newRow(table, tag) {
+function newRow(table: HTMLTableElement, tag: CellTag) {
   const row = document.createElement("tr");
   const count = Math.max(1, columnCount(table));
   for (let i = 0; i < count; i++) row.append(newCell(tag, alignOf(table, i)));
@@ -197,7 +246,7 @@ function newRow(table, tag) {
 }
 
 /** Turns a row's cells into header (`th`) or body (`td`) cells. */
-function retag(row, tag) {
+function retag(row: HTMLTableRowElement, tag: CellTag) {
   for (const cell of [...row.cells]) {
     if (cell.tagName === tag.toUpperCase()) continue;
     const replacement = document.createElement(tag);
@@ -207,7 +256,7 @@ function retag(row, tag) {
   }
 }
 
-function bodyOf(table) {
+function bodyOf(table: HTMLTableElement) {
   let body = table.tBodies[0];
   if (!body) {
     body = document.createElement("tbody");
@@ -216,7 +265,7 @@ function bodyOf(table) {
   return body;
 }
 
-function headOf(table) {
+function headOf(table: HTMLTableElement) {
   let head = table.tHead;
   if (!head) {
     head = document.createElement("thead");
@@ -239,9 +288,9 @@ function createTable(columns = 3, rows = 2) {
 }
 
 /** Inserts a row next to the cell's row and returns it. A row above the header becomes the new header. */
-function insertRow(cell, after) {
-  const row = cell.parentElement;
-  const table = row.closest("table");
+function insertRow(cell: HTMLTableCellElement, after: boolean) {
+  const row = parentOf(cell) as HTMLTableRowElement;
+  const table = tableOf(row);
   const header = rowsOf(table)[0];
   if (row === header && !after) {
     const head = newRow(table, "th");
@@ -257,11 +306,11 @@ function insertRow(cell, after) {
 }
 
 /** Inserts a column next to the cell's column and returns the new cell in the same row. */
-function insertColumn(cell, after) {
-  const table = cell.closest("table");
+function insertColumn(cell: HTMLTableCellElement, after: boolean) {
+  const table = tableOf(cell);
   const index = columnOf(cell) + (after ? 1 : 0);
   const rows = rowsOf(table);
-  let added = null;
+  let added: HTMLTableCellElement | null = null;
   for (const row of rows) {
     const created = newCell(row === rows[0] ? "th" : "td");
     row.insertBefore(created, row.cells[index] ?? null);
@@ -271,14 +320,14 @@ function insertColumn(cell, after) {
 }
 
 /** Removes the cell's row and returns a cell to put the caret in, or null if the table is gone. */
-function deleteRow(cell) {
-  const row = cell.parentElement;
-  const table = row.closest("table");
+function deleteRow(cell: HTMLTableCellElement) {
+  const row = parentOf(cell) as HTMLTableRowElement;
+  const table = tableOf(row);
   const rows = rowsOf(table);
   const index = rows.indexOf(row);
   const column = columnOf(cell);
   if (rows.length === 1) return null;
-  if (index === 0) {
+  if (index === 0 && rows[1]) {
     // The next row becomes the header.
     retag(rows[1], "th");
     headOf(table).append(rows[1]);
@@ -286,14 +335,15 @@ function deleteRow(cell) {
   row.remove();
   if (table.tBodies[0]?.rows.length === 0) table.tBodies[0].remove();
   const next = rowsOf(table)[Math.min(index, rows.length - 2)];
+  if (!next) return null;
   return next.cells[Math.min(column, next.cells.length - 1)] ?? null;
 }
 
 /** Removes the cell's column and returns a cell to put the caret in, or null if the table is gone. */
-function deleteColumn(cell) {
-  const table = cell.closest("table");
+function deleteColumn(cell: HTMLTableCellElement) {
+  const table = tableOf(cell);
   const index = columnOf(cell);
-  const row = cell.parentElement;
+  const row = parentOf(cell) as HTMLTableRowElement;
   if (columnCount(table) <= 1) return null;
   for (const each of rowsOf(table)) {
     each.cells[index]?.remove();
@@ -304,8 +354,8 @@ function deleteColumn(cell) {
 }
 
 /** Aligns the cell's column; choosing the current alignment goes back to the default. */
-function alignColumn(cell, align) {
-  const table = cell.closest("table");
+function alignColumn(cell: HTMLTableCellElement, align: string) {
+  const table = tableOf(cell);
   const index = columnOf(cell);
   const next = alignOf(table, index) === align ? null : align;
   for (const row of rowsOf(table)) {
@@ -319,25 +369,48 @@ function alignColumn(cell, align) {
 // --------------------------------------------------------------- history
 
 /** Child-index path from `root` to `node`, so a selection survives a DOM snapshot. */
-function pathOf(root, node) {
-  const path = [];
+function pathOf(root: Node, node: Node | null) {
+  const path: number[] = [];
   while (node && node !== root) {
-    path.unshift([...node.parentNode.childNodes].indexOf(node));
+    // Every node below `root` has a parent.
+    path.unshift([...(node.parentNode as ParentNode).childNodes].indexOf(node as ChildNode));
     node = node.parentNode;
   }
   return node === root ? path : null;
 }
 
-function nodeAt(root, path) {
-  let node = root;
+function nodeAt(root: Node, path: number[] | null) {
+  let node: Node | undefined = root;
   for (const index of path ?? []) {
     node = node?.childNodes[index];
   }
   return node ?? null;
 }
 
+interface Caret {
+  anchor: number[] | null;
+  anchorOffset: number;
+  focus: number[] | null;
+  focusOffset: number;
+}
+
+interface Snapshot {
+  nodes: Node[];
+  caret: Caret | null;
+}
+
+type EditKind = "insert" | "delete" | "command";
+
 class History {
-  constructor(root) {
+  root: HTMLElement;
+  // Set by clear().
+  declare undoStack: Snapshot[];
+  declare redoStack: Snapshot[];
+  declare lastKind: EditKind | null;
+  declare lastTime: number;
+  paused = false;
+
+  constructor(root: HTMLElement) {
     this.root = root;
     this.clear();
   }
@@ -349,9 +422,9 @@ class History {
     this.lastTime = 0;
   }
 
-  snapshot() {
-    const selection = window.getSelection();
-    let caret = null;
+  snapshot(): Snapshot {
+    const selection = currentSelection();
+    let caret: Caret | null = null;
     if (selection.rangeCount > 0 && this.root.contains(selection.anchorNode)) {
       caret = {
         anchor: pathOf(this.root, selection.anchorNode),
@@ -363,13 +436,13 @@ class History {
     return { nodes: [...this.root.childNodes].map((node) => node.cloneNode(true)), caret };
   }
 
-  restore(state) {
+  restore(state: Snapshot) {
     this.root.replaceChildren(...state.nodes.map((node) => node.cloneNode(true)));
     const anchor = state.caret && nodeAt(this.root, state.caret.anchor);
     const focus = state.caret && nodeAt(this.root, state.caret.focus);
     try {
-      if (anchor && focus) {
-        window.getSelection().setBaseAndExtent(anchor, state.caret.anchorOffset, focus, state.caret.focusOffset);
+      if (anchor && focus && state.caret) {
+        currentSelection().setBaseAndExtent(anchor, state.caret.anchorOffset, focus, state.caret.focusOffset);
         return;
       }
     } catch {
@@ -379,7 +452,7 @@ class History {
   }
 
   /** Records the current state before a change. Typing of the same kind is grouped until a pause. */
-  record(kind = "command") {
+  record(kind: EditKind = "command") {
     // While a slash command runs, the commands it reuses join its single undo step.
     if (this.paused) return;
     const now = Date.now();
@@ -416,12 +489,12 @@ class History {
 
 // ----------------------------------------------------------------- paste
 
-function styleOf(node) {
+function styleOf(node: Element) {
   return (node.getAttribute("style") ?? "").toLowerCase();
 }
 
 /** A pasted image URL, if it is one of Trama's files; browsers copy images with absolute URLs. */
-function sameOriginImageSrc(raw) {
+function sameOriginImageSrc(raw: string) {
   try {
     const url = new URL(raw, window.location.href);
     return url.origin === window.location.origin && !url.search && !url.hash ? safeImageSrc(url.pathname) : null;
@@ -431,20 +504,20 @@ function sameOriginImageSrc(raw) {
 }
 
 /** Pasted text that is only markdown images, such as from "Copy markdown", as <img> nodes. */
-function markdownImages(text) {
+function markdownImages(text: string) {
   if (!text.startsWith("![")) return null;
   const rendered = renderMarkdown(text);
   const only = rendered.childNodes.length === 1 ? rendered.firstChild : null;
   if (only?.nodeName !== "P") return null;
-  const parts = [...only.childNodes].filter((node) => !(node.nodeType === Node.TEXT_NODE && node.data.trim() === ""));
+  const parts = [...only.childNodes].filter((node) => !(node.nodeType === Node.TEXT_NODE && (node as Text).data.trim() === ""));
   return parts.length > 0 && parts.every((node) => node.nodeName === "IMG") ? parts : null;
 }
 
 /** Maps pasted HTML onto the shapes the editor supports. Builds new nodes; never reuses the input's. */
-function sanitize(source, target) {
+function sanitize<T extends HTMLElement>(source: Node, target: T): T {
   for (const node of source.childNodes) {
     if (node.nodeType === Node.TEXT_NODE) {
-      const text = node.data.replace(/\s+/g, " ");
+      const text = (node as Text).data.replace(/\s+/g, " ");
       // Whitespace between inline elements separates words; between blocks it means nothing.
       const betweenBlocks = /^(UL|OL|BLOCKQUOTE)$/.test(target.tagName) || BLOCK_NAMES.test(target.lastChild?.nodeName ?? "");
       if (text.trim() !== "" || (text !== "" && target.hasChildNodes() && !betweenBlocks)) {
@@ -452,16 +525,16 @@ function sanitize(source, target) {
       }
       continue;
     }
-    if (node.nodeName === "INPUT" && node.type === "checkbox" && target.tagName === "LI" && target.textContent.trim() === "" && !target.querySelector("input")) {
-      target.append(checkbox(node.checked));
+    if (node.nodeName === "INPUT" && (node as HTMLInputElement).type === "checkbox" && target.tagName === "LI" && target.textContent.trim() === "" && !target.querySelector("input")) {
+      target.append(checkbox((node as HTMLInputElement).checked));
       continue;
     }
-    if (node.nodeType !== Node.ELEMENT_NODE || DROP_TAGS.has(node.tagName)) {
+    if (!isElement(node) || DROP_TAGS.has(node.tagName)) {
       continue;
     }
     const tag = node.tagName;
     const style = styleOf(node);
-    let out = null;
+    let out: HTMLElement | null = null;
     if (/^H[1-6]$/.test(tag) || ["P", "BLOCKQUOTE", "UL", "OL", "LI"].includes(tag)) {
       out = document.createElement(tag);
       if (tag === "OL" && Number(node.getAttribute("start")) > 1) {
@@ -525,7 +598,7 @@ function sanitize(source, target) {
     if (out) {
       sanitize(node, out);
       // Google Docs and others wrap every list item in a paragraph; that would make every list loose.
-      if (out.tagName === "LI" && out.children.length === 1 && out.firstElementChild.tagName === "P" && out.childNodes.length === 1) {
+      if (out.tagName === "LI" && out.children.length === 1 && out.firstElementChild?.tagName === "P" && out.childNodes.length === 1) {
         out.firstElementChild.replaceWith(...out.firstElementChild.childNodes);
       }
       target.append(out);
@@ -537,9 +610,9 @@ function sanitize(source, target) {
 }
 
 /** Unwraps everything but inline marks, so a table cell holds a single line of inline content. */
-function flattenCell(cell) {
+function flattenCell<T extends Element>(cell: T): T {
   for (const node of [...cell.childNodes]) {
-    if (node.nodeType !== Node.ELEMENT_NODE) continue;
+    if (!isElement(node)) continue;
     flattenCell(node);
     if (!/^(STRONG|EM|DEL|CODE|A)$/.test(node.tagName)) {
       node.replaceWith(" ", ...node.childNodes, " ");
@@ -549,23 +622,23 @@ function flattenCell(cell) {
 }
 
 /** A pasted table as a GFM table: the first row is the header, and cells hold inline content only. */
-function sanitizeTable(source) {
+function sanitizeTable(source: Element) {
   const rows = [...source.querySelectorAll("tr")]
     .filter((row) => row.closest("table") === source)
     .map((row) => [...row.children].filter((cell) => cell.tagName === "TH" || cell.tagName === "TD"))
     .filter((cells) => cells.length > 0);
-  if (rows.length === 0) return null;
+  if (!rows[0]) return null;
   const align = rows[0].map((cell) => {
     const value = (cell.getAttribute("align") ?? /text-align:\s*(\w+)/.exec(styleOf(cell))?.[1] ?? "").toLowerCase();
     return ["left", "center", "right"].includes(value) ? value : null;
   });
-  const tr = (cells, tag) => {
+  const tr = (cells: Element[], tag: CellTag) => {
     const row = document.createElement("tr");
     cells.forEach((cell, i) => {
       const out = flattenCell(sanitize(cell, document.createElement(tag)));
       out.normalize();
       const walker = document.createTreeWalker(out, NodeFilter.SHOW_TEXT);
-      while (walker.nextNode()) walker.currentNode.data = walker.currentNode.data.replace(/\s+/g, " ");
+      while (walker.nextNode()) (walker.currentNode as Text).data = (walker.currentNode as Text).data.replace(/\s+/g, " ");
       if (align[i]) out.dataset.align = align[i];
       row.append(out);
     });
@@ -584,11 +657,11 @@ function sanitizeTable(source) {
 }
 
 /** Turns sanitized nodes into valid block structure: inline runs at block level become paragraphs. */
-function toBlocks(container) {
-  const isBlockNode = (node) => node.nodeType === Node.ELEMENT_NODE && BLOCK_NAMES.test(node.tagName);
+function toBlocks(container: Node): DocumentFragment {
+  const isBlockNode = (node: Node): node is Element => isElement(node) && BLOCK_NAMES.test(node.tagName);
   const out = document.createDocumentFragment();
-  let paragraph = null;
-  let list = null;
+  let paragraph: HTMLParagraphElement | null = null;
+  let list: HTMLUListElement | null = null;
   for (const node of [...container.childNodes]) {
     if (node.nodeName === "LI") {
       // A copied part of a list can arrive as bare items.
@@ -602,7 +675,7 @@ function toBlocks(container) {
     }
     list = null;
     if (node.nodeName === "BLOCKQUOTE") {
-      node.replaceChildren(toBlocks(node));
+      (node as Element).replaceChildren(toBlocks(node));
     }
     if (isBlockNode(node)) {
       paragraph = null;
@@ -614,7 +687,7 @@ function toBlocks(container) {
       }
     } else {
       if (!paragraph) {
-        if (node.nodeType === Node.TEXT_NODE && node.data.trim() === "") continue;
+        if (node.nodeType === Node.TEXT_NODE && (node as Text).data.trim() === "") continue;
         paragraph = document.createElement("p");
         out.append(paragraph);
       }
@@ -626,11 +699,11 @@ function toBlocks(container) {
 
 // ---------------------------------------------------------------- editor
 
-export function createEditor(root, { onChange, onSave, onOpenLink, onState = () => {}, onPickImages = () => {}, onDropFiles = () => {} }) {
+export function createEditor(root: HTMLElement, { onChange, onSave, onOpenLink, onState = () => {}, onPickImages = () => {}, onDropFiles = () => {} }: EditorOptions) {
   const history = new History(root);
-  let popover = null;
+  let popover: { node: HTMLElement; range: Range | null } | null = null;
   // The last selection inside the editor, so toolbar buttons act on it after taking focus.
-  let lastRange = null;
+  let lastRange: Range | null = null;
 
   root.setAttribute("spellcheck", "true");
   document.execCommand("defaultParagraphSeparator", false, "p");
@@ -659,9 +732,9 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
       });
     }
     // Text typed into an empty editor lands directly in the root.
-    const isStray = (node) =>
+    const isStray = (node: Node) =>
       node.nodeType === Node.TEXT_NODE ||
-      (node.nodeType === Node.ELEMENT_NODE && !node.matches("p, h1, h2, h3, h4, h5, h6, ul, ol, blockquote, pre, hr, table, div"));
+      (isElement(node) && !node.matches("p, h1, h2, h3, h4, h5, h6, ul, ol, blockquote, pre, hr, table, div"));
     if ([...root.childNodes].some(isStray)) {
       keepSelection(() => {
         let paragraph = null;
@@ -700,7 +773,7 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
     }
   }
 
-  function load(fragment) {
+  function load(fragment: DocumentFragment) {
     closePopover();
     closeSlash();
     hideLinkChip();
@@ -726,27 +799,27 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
   }
 
   function selectionRange() {
-    const selection = window.getSelection();
+    const selection = currentSelection();
     if (selection.rangeCount === 0) return null;
     const range = selection.getRangeAt(0);
     return root.contains(range.commonAncestorContainer) ? range : null;
   }
 
-  function currentBlock(range = selectionRange()) {
+  function currentBlock(range: Range | null = selectionRange()) {
     const start = element(range?.startContainer);
-    const block = start?.closest(TEXT_BLOCKS);
+    const block = start?.closest<HTMLElement>(TEXT_BLOCKS);
     return block && root.contains(block) && block !== root ? block : null;
   }
 
   /** Text from the start of `block` up to the caret. */
-  function textBefore(block, range) {
+  function textBefore(block: Node, range: Range) {
     const before = document.createRange();
     before.setStart(block, 0);
     before.setEnd(range.startContainer, range.startOffset);
     return before.toString().replace(/\u00a0/g, " ").replace(/\u200b/g, "");
   }
 
-  function textAfter(block, range) {
+  function textAfter(block: Node, range: Range) {
     const after = document.createRange();
     after.setStart(range.endContainer, range.endOffset);
     after.setEnd(block, block.childNodes.length);
@@ -754,35 +827,35 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
   }
 
   /** Removes the first `count` characters of a block, for markers like "# ". */
-  function removePrefix(block, count) {
+  function removePrefix(block: Node, count: number) {
     const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
     let remaining = count;
     while (remaining > 0 && walker.nextNode()) {
-      const text = walker.currentNode;
+      const text = walker.currentNode as Text;
       const take = Math.min(remaining, text.data.length);
       text.deleteData(0, take);
       remaining -= take;
     }
   }
 
-  function caretToStart(block) {
+  function caretToStart(block: Element) {
     fill(block);
     const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
-    let first = walker.nextNode();
-    while (first && first.data === "") first = walker.nextNode();
+    let first = walker.nextNode() as Text | null;
+    while (first && first.data === "") first = walker.nextNode() as Text | null;
     setCaret(first ?? block, 0);
   }
 
   // ------------------------------------------------------------ commands
 
-  function command(name, value) {
+  function command(name: string, value?: string) {
     history.record();
     document.execCommand(name, false, value);
     changed();
   }
 
   /** Makes the current block a heading or paragraph. With `toggle`, applying the same tag again makes a paragraph. */
-  function setBlock(tag, toggle = true) {
+  function setBlock(tag: string, toggle = true) {
     const block = currentBlock();
     if (!block || block.closest("pre, th, td") || block.tagName === "LI") return;
     const target = tag.toUpperCase();
@@ -793,9 +866,10 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
   }
 
   /** The child of the editor that contains `node`: a whole list, quote, or paragraph. */
-  function topLevel(node) {
+  function topLevel(node: Node | null) {
     while (node && node.parentNode !== root) node = node.parentNode;
-    return node;
+    // Callers pass nodes inside the editor, whose children are all elements after normalize().
+    return node as HTMLElement;
   }
 
   function toggleQuote() {
@@ -831,13 +905,14 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
         return fill(p);
       });
       pre.replaceWith(...paragraphs);
-      caretToStart(paragraphs[0]);
+      if (paragraphs[0]) caretToStart(paragraphs[0]);
     } else {
       const pre = codeBlock();
       const text = block.textContent.replace(/\u200b/g, "");
-      if (text !== "") pre.firstChild.replaceChildren(text);
+      const code = pre.firstChild as HTMLElement;
+      if (text !== "") code.replaceChildren(text);
       block.replaceWith(pre);
-      setCaret(pre.firstChild, pre.firstChild.childNodes.length);
+      setCaret(code, code.childNodes.length);
     }
     changed();
   }
@@ -870,7 +945,7 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
     } else {
       top.after(table, p);
     }
-    setCaret(table.querySelector("th"), 0);
+    setCaret(table.querySelector("th") as HTMLTableCellElement, 0);
     changed();
   }
 
@@ -878,7 +953,7 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
    * Inserts images (`{ src, alt }`) at `at`, a range that may have been taken
    * before an upload; it falls back to the selection if it is no longer in the editor.
    */
-  function insertImages(images, at) {
+  function insertImages(images: EditorImage[], at: Range | null) {
     if (!enabled() || images.length === 0) return;
     let range = at && root.contains(at.startContainer) ? at : null;
     if (!range) {
@@ -898,7 +973,7 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
       range.deleteContents();
     }
     const fragment = document.createDocumentFragment();
-    let last = null;
+    let last: HTMLImageElement | null = null;
     for (const { src, alt } of images) {
       last = document.createElement("img");
       last.setAttribute("src", src);
@@ -906,17 +981,17 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
       fragment.append(last);
     }
     range.insertNode(fragment);
-    setCaret(last.parentNode, [...last.parentNode.childNodes].indexOf(last) + 1);
+    if (last?.parentNode) setCaret(last.parentNode, [...last.parentNode.childNodes].indexOf(last) + 1);
     changed();
   }
 
   /** Runs a table menu action on the cell it was opened on. */
-  function tableAction(action, cell) {
+  function tableAction(action: string, cell: HTMLTableCellElement) {
     if (!cell.isConnected || !root.contains(cell)) return;
-    const table = cell.closest("table");
+    const table = tableOf(cell);
     const column = columnOf(cell);
     history.record();
-    let target = cell;
+    let target: HTMLElement | null | undefined = cell;
     switch (action) {
       case "row-above":
       case "row-below": {
@@ -953,7 +1028,7 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
     changed();
   }
 
-  const TABLE_MENU = [
+  const TABLE_MENU: [string, string][][] = [
     [
       ["row-above", "Insert row above"],
       ["row-below", "Insert row below"],
@@ -972,10 +1047,10 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
     ],
   ];
 
-  function openTableMenu(cell, x, y) {
+  function openTableMenu(cell: HTMLTableCellElement, x: number, y: number) {
     closePopover();
     const range = selectionRange() ?? lastRange;
-    const align = alignOf(cell.closest("table"), columnOf(cell));
+    const align = alignOf(tableOf(cell), columnOf(cell));
 
     const menu = document.createElement("div");
     menu.className = "table-menu";
@@ -1018,15 +1093,16 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
     // Keep focus on the menu while clicking, so it is not closed before the click.
     menu.addEventListener("mousedown", (event) => event.preventDefault());
     menu.addEventListener("click", (event) => {
-      const item = event.target.closest("button");
+      const item = closest(event.target, "button");
       if (!item) return;
       closePopover(true);
-      tableAction(item.dataset.action, cell);
+      // Every item has an action.
+      tableAction(item.dataset.action ?? "", cell);
       onState();
     });
     menu.addEventListener("keydown", (event) => {
-      const index = items.indexOf(document.activeElement);
-      let next = null;
+      const index = items.indexOf(document.activeElement as HTMLButtonElement);
+      let next: HTMLButtonElement | null | undefined = null;
       if (event.key === "ArrowDown") next = items[(index + 1) % items.length];
       else if (event.key === "ArrowUp") next = items[(index - 1 + items.length) % items.length];
       else if (event.key === "Home") next = items[0];
@@ -1039,12 +1115,12 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
         return;
       }
       event.preventDefault();
-      next.focus();
+      next?.focus();
     });
     menu.addEventListener("focusout", (event) => {
-      if (popover?.node === menu && !menu.contains(event.relatedTarget)) closePopover(false);
+      if (popover?.node === menu && !menu.contains(event.relatedTarget as Node | null)) closePopover(false);
     });
-    items[0].focus();
+    items[0]?.focus();
   }
 
   // -------------------------------------------------------------- toolbar
@@ -1054,7 +1130,7 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
     if (selectionRange()) return;
     root.focus({ preventScroll: true });
     if (lastRange && root.contains(lastRange.startContainer) && root.contains(lastRange.endContainer)) {
-      const selection = window.getSelection();
+      const selection = currentSelection();
       selection.removeAllRanges();
       selection.addRange(lastRange);
     } else {
@@ -1063,12 +1139,14 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
     }
   }
 
-  const ACTIONS = {
+  const ACTIONS: Record<string, (value?: string) => void> = {
     bold: () => command("bold"),
     italic: () => command("italic"),
     code: toggleInlineCode,
     link: openLinkPopover,
-    block: (tag) => setBlock(tag, false),
+    block: (tag) => {
+      if (tag) setBlock(tag, false);
+    },
     ul: () => toggleList("ul"),
     ol: () => toggleList("ol"),
     quote: toggleQuote,
@@ -1081,7 +1159,7 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
   };
 
   /** Runs a toolbar action on the editor's selection. */
-  function run(action, value) {
+  function run(action: string, value?: string) {
     if (!enabled() || !ACTIONS[action]) return;
     restoreFocus();
     ACTIONS[action](value);
@@ -1093,8 +1171,8 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
     if (!enabled()) return null;
     const range = selectionRange() ?? lastRange;
     const start = range && root.contains(range.startContainer) ? element(range.startContainer) : null;
-    const within = (selector) => {
-      const found = start?.closest(selector);
+    const within = (selector: string) => {
+      const found = start?.closest<HTMLElement>(selector);
       return found && found !== root && root.contains(found) ? found : null;
     };
     const block = start ? currentBlock(range) : null;
@@ -1106,7 +1184,7 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
       code: !inCode && Boolean(within("code")),
       link: Boolean(within("a")),
       block: block && /^H[1-6]$/.test(block.tagName) ? block.tagName.toLowerCase() : "p",
-      list: item ? item.parentElement.tagName.toLowerCase() : null,
+      list: item ? parentOf(item).tagName.toLowerCase() : null,
       quote: Boolean(within("blockquote")),
       table: Boolean(within("table")),
       codeBlock: inCode,
@@ -1116,11 +1194,11 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
     };
   }
 
-  function toggleList(tag) {
+  function toggleList(tag: string) {
     const block = currentBlock();
     if (block?.tagName === "LI") {
       // Already a list: switch its type, or leave the list if it is the same type.
-      const list = block.parentElement;
+      const list = parentOf(block);
       history.record();
       if (list.tagName === tag.toUpperCase()) {
         document.execCommand(tag === "ol" ? "insertOrderedList" : "insertUnorderedList");
@@ -1136,7 +1214,7 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
     changed();
   }
 
-  function makeList(block, tag, start = 1) {
+  function makeList(block: Element, tag: string, start = 1) {
     const previous = block.previousElementSibling;
     const item = document.createElement("li");
     keepSelection(() => {
@@ -1154,10 +1232,10 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
     return fill(item);
   }
 
-  function indentItem(item) {
+  function indentItem(item: Element) {
     const previous = item.previousElementSibling;
     if (previous?.tagName !== "LI") return false;
-    const tag = item.parentElement.tagName;
+    const tag = parentOf(item).tagName;
     keepSelection(() => {
       let sublist = previous.lastElementChild;
       if (sublist?.tagName !== tag) {
@@ -1169,13 +1247,13 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
     return true;
   }
 
-  function outdentItem(item) {
-    const list = item.parentElement;
+  function outdentItem(item: Element) {
+    const list = parentOf(item);
     const parentItem = list.parentElement;
     if (parentItem?.tagName !== "LI") return false;
     keepSelection(() => {
       // Items after this one become its children, so the order on screen stays the same.
-      const following = [];
+      const following: ChildNode[] = [];
       for (let next = item.nextSibling; next; next = next.nextSibling) following.push(next);
       if (following.length > 0) {
         let sublist = item.lastElementChild;
@@ -1209,7 +1287,7 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
     code.textContent = text;
     range.deleteContents();
     range.insertNode(code);
-    const selection = window.getSelection();
+    const selection = currentSelection();
     selection.removeAllRanges();
     const selected = document.createRange();
     selected.selectNodeContents(code);
@@ -1220,7 +1298,7 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
   // --------------------------------------------------------- link popover
 
   /** Under the link at the caret: its address and a button to open it, as links are edited on click. */
-  let chip = null;
+  let chip: { node: HTMLElement; link: HTMLAnchorElement; address: HTMLElement } | null = null;
 
   function hideLinkChip() {
     chip?.node.remove();
@@ -1229,7 +1307,7 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
 
   function updateLinkChip() {
     const range = selectionRange();
-    const link = enabled() && range && !popover ? element(range.startContainer)?.closest("a[href]") : null;
+    const link = enabled() && range && !popover ? element(range.startContainer)?.closest<HTMLAnchorElement>("a[href]") : null;
     if (!link || !root.contains(link)) {
       hideLinkChip();
       return;
@@ -1252,7 +1330,8 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
       document.body.append(node);
       chip = { node, link, address };
     }
-    const href = link.getAttribute("href");
+    // The link matched [href], so it has one.
+    const href = link.getAttribute("href") ?? "";
     chip.address.textContent = href;
     chip.address.title = href;
     const rect = link.getBoundingClientRect();
@@ -1270,16 +1349,16 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
   copyButton.setAttribute("aria-label", "Copy code");
   copyButton.hidden = true;
   document.body.append(copyButton);
-  let copyTarget = null;
-  let hoveredCode = null;
+  let copyTarget: HTMLPreElement | null = null;
+  let hoveredCode: HTMLPreElement | null = null;
   let copiedTimer = 0;
 
-  function setCopyIcon(shapes) {
+  function setCopyIcon(shapes: IconShape[]) {
     copyButton.replaceChildren(svgIcon(shapes));
   }
   setCopyIcon(COPY_ICON);
 
-  function codeBlockAt(node) {
+  function codeBlockAt(node: Node | null | undefined) {
     const pre = element(node)?.closest("pre");
     return pre && root.contains(pre) ? pre : null;
   }
@@ -1293,7 +1372,7 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
   function updateCodeCopy() {
     const pre = hoveredCode?.isConnected ? hoveredCode : codeBlockAt(selectionRange()?.startContainer);
     const rect = pre?.getBoundingClientRect();
-    if (!pre || rect.width === 0) {
+    if (!pre || !rect || rect.width === 0) {
       copyTarget = null;
       copyButton.hidden = true;
       return;
@@ -1323,29 +1402,29 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
     copiedTimer = setTimeout(() => setCopyIcon(COPY_ICON), 1500);
   });
   copyButton.addEventListener("mouseleave", (event) => {
-    hoveredCode = codeBlockAt(event.relatedTarget);
+    hoveredCode = codeBlockAt(event.relatedTarget as Node | null);
     updateCodeCopy();
   });
   root.addEventListener("mouseover", (event) => {
-    hoveredCode = codeBlockAt(event.target);
+    hoveredCode = codeBlockAt(event.target as Node | null);
     updateCodeCopy();
   });
   root.addEventListener("mouseleave", (event) => {
-    if (copyButton.contains(event.relatedTarget)) return;
+    if (copyButton.contains(event.relatedTarget as Node | null)) return;
     hoveredCode = null;
     updateCodeCopy();
   });
   root.addEventListener("input", updateCodeCopy);
   window.addEventListener("resize", updateCodeCopy);
 
-  function closePopover(restore) {
+  function closePopover(restore?: boolean) {
     if (!popover) return;
     const { node, range } = popover;
     popover = null;
     node.remove();
     if (restore && range) {
       root.focus();
-      const selection = window.getSelection();
+      const selection = currentSelection();
       selection.removeAllRanges();
       selection.addRange(range);
     }
@@ -1405,13 +1484,13 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
   }
 
   /** "example.com" means https://example.com and "a@b.c" means mailto:, not a path inside Trama. */
-  function linkValue(raw) {
+  function linkValue(raw: string) {
     const value = raw.trim();
     if (value === "" || /^[a-z][a-z0-9+.-]*:/i.test(value) || /^[/#?.]/.test(value)) return value;
     return /^[^\s/@]+@[^\s/@]+$/.test(value) ? `mailto:${value}` : `https://${value}`;
   }
 
-  function applyLink(value, existing) {
+  function applyLink(value: string, existing: HTMLAnchorElement | null) {
     const range = popover?.range;
     closePopover(true);
     if (!range) return;
@@ -1422,6 +1501,8 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
       return;
     }
     const href = safeHref(value);
+    // The popover only applies values that safeHref accepts.
+    if (href === null) return;
     if (existing) {
       existing.setAttribute("href", href);
     } else if (range.collapsed) {
@@ -1429,7 +1510,7 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
       link.setAttribute("href", href);
       link.textContent = value;
       range.insertNode(link);
-      setCaret(link.parentNode, [...link.parentNode.childNodes].indexOf(link) + 1);
+      if (link.parentNode) setCaret(link.parentNode, [...link.parentNode.childNodes].indexOf(link) + 1);
     } else {
       document.execCommand("createLink", false, href);
     }
@@ -1454,9 +1535,9 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
 
     history.record();
     removePrefix(block, prefix.length);
-    let target;
+    let target: Element;
     if (heading) {
-      target = replaceTag(block, `h${heading[1].length}`);
+      target = replaceTag(block, `h${heading[1]?.length}`);
     } else if (bullet || ordered) {
       target = makeList(block, bullet ? "ul" : "ol", ordered ? Number(ordered[1]) : 1);
     } else {
@@ -1465,7 +1546,7 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
         block.replaceWith(quoteNode);
         quoteNode.append(block.tagName === "P" ? block : replaceTag(block, "p"));
       });
-      target = quoteNode.firstChild;
+      target = quoteNode.firstChild as Element;
     }
     caretToStart(target);
     changed();
@@ -1485,8 +1566,8 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
   function inlineAutoformat() {
     const range = selectionRange();
     if (!range?.collapsed || range.startContainer.nodeType !== Node.TEXT_NODE) return false;
-    const text = range.startContainer;
-    const parent = text.parentElement;
+    const text = range.startContainer as Text;
+    const parent = parentOf(text);
     if (parent.closest("pre, code, a")) return false;
     // Pasted text is a node of its own: join it with its neighbours so "[a](" + a pasted path + ")" matches.
     const offset = joinTextSiblings(text, range.startOffset);
@@ -1495,12 +1576,12 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
     for (const rule of INLINE_RULES) {
       const match = rule.pattern.exec(before);
       if (!match) continue;
-      const href = rule.tag === "a" ? safeHref(match[2]) : null;
+      const href = rule.tag === "a" ? safeHref(match[2] ?? "") : null;
       if (rule.tag === "a" && href === null) continue;
 
       history.record();
       const node = document.createElement(rule.tag);
-      node.textContent = match[1];
+      node.textContent = match[1] ?? "";
       if (href) node.setAttribute("href", href);
       // A zero-width space after the new element keeps the caret, and what is typed next, outside it.
       const rest = document.createTextNode("\u200b" + text.data.slice(offset));
@@ -1517,7 +1598,7 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
 
   // "/" at the start of a block or after a space opens a menu of blocks; the
   // text typed after it filters the menu. `slash` is where that "/" is.
-  let slash = null;
+  let slash: { text: Text; offset: number } | null = null;
   const slashMenu = createSlashMenu(root, applySlash);
 
   /** The text typed after the "/", or null if the caret has left it. */
@@ -1553,9 +1634,9 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
   function openSlash() {
     const range = selectionRange();
     if (!range?.collapsed || range.startContainer.nodeType !== Node.TEXT_NODE) return;
-    const text = range.startContainer;
+    const text = range.startContainer as Text;
     const offset = range.startOffset - 1;
-    if (offset < 0 || text.data[offset] !== "/" || text.parentElement.closest("pre, code, a, th, td")) return;
+    if (offset < 0 || text.data[offset] !== "/" || parentOf(text).closest("pre, code, a, th, td")) return;
     const block = currentBlock(range);
     if (!block) return;
     const before = textBefore(block, range).slice(0, -1);
@@ -1564,7 +1645,7 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
     updateSlash();
   }
 
-  function handleSlashKey(event) {
+  function handleSlashKey(event: KeyboardEvent) {
     if (event.altKey || event.ctrlKey || event.metaKey) return false;
     switch (event.key) {
       case "ArrowDown":
@@ -1590,8 +1671,8 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
   }
 
   /** Leaves a top-level list: items after `item` move to a new list after the paragraph that replaces it. */
-  function leaveList(item) {
-    const list = item.parentElement;
+  function leaveList(item: Element) {
+    const list = parentOf(item);
     const rest = document.createElement(list.tagName);
     for (let next = item.nextSibling; next; next = item.nextSibling) rest.append(next);
     const p = emptyParagraph();
@@ -1604,8 +1685,8 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
   }
 
   /** Turns an empty list item into an empty paragraph outside the list. */
-  function liftItem(item) {
-    const list = item.parentElement;
+  function liftItem(item: Element) {
+    const list = parentOf(item);
     if (list.parentElement?.tagName !== "LI") return leaveList(item);
     // A nested item: the paragraph goes after the whole list.
     const top = topLevel(item);
@@ -1618,11 +1699,11 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
   }
 
   /** Removes the "/" and the query, and runs the command on the block, or on a new one below it if it has content. */
-  function applySlash(id) {
+  function applySlash(id: string) {
     const query = slashQuery();
     const at = slash;
     closeSlash();
-    if (query === null) return;
+    if (query === null || !at) return;
     history.record();
     history.paused = true;
     try {
@@ -1648,9 +1729,9 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
     changed();
   }
 
-  function runSlashCommand(id, block) {
+  function runSlashCommand(id: string, block: HTMLElement) {
     if (block.tagName === "LI") {
-      const list = block.parentElement.tagName;
+      const list = parentOf(block).tagName;
       const box = [...block.children].find(isTaskBox);
       if ((id === "ul" || id === "task") && list === "UL") {
         if (id === "task" && !box) block.prepend(checkbox(false));
@@ -1697,7 +1778,7 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
   }
 
   /** Splits a to-do item at the caret; the new item after it gets an unchecked checkbox. */
-  function splitTaskItem(item, range) {
+  function splitTaskItem(item: Element, range: Range) {
     if (!range.collapsed) range.deleteContents();
     const created = document.createElement("li");
     created.append(checkbox(false));
@@ -1717,19 +1798,19 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
       created.append(document.createElement("br"));
     }
     const walker = document.createTreeWalker(created, NodeFilter.SHOW_TEXT);
-    let text = walker.nextNode();
-    while (text && text.data === "") text = walker.nextNode();
+    let text = walker.nextNode() as Text | null;
+    while (text && text.data === "") text = walker.nextNode() as Text | null;
     if (text) {
       setCaret(text, 0);
     } else {
       const br = created.querySelector("br");
-      setCaret(br.parentNode, [...br.parentNode.childNodes].indexOf(br));
+      if (br?.parentNode) setCaret(br.parentNode, [...br.parentNode.childNodes].indexOf(br));
     }
   }
 
   // --------------------------------------------------------------- keys
 
-  function handleEnter(event) {
+  function handleEnter(event: KeyboardEvent) {
     const range = selectionRange();
     const block = currentBlock(range);
     if (!range || !block) return false;
@@ -1751,11 +1832,11 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
       const textBeforeCaret = codeText(before.cloneContents());
       // Enter on an empty last line leaves the code block.
       if (codeText(after.cloneContents()).replace(/\n+$/, "") === "" && textBeforeCaret.endsWith("\n")) {
-        while (code.lastChild && (code.lastChild.nodeName === "BR" || (code.lastChild.nodeType === Node.TEXT_NODE && /^\n*$/.test(code.lastChild.data)))) {
+        while (code.lastChild && (code.lastChild.nodeName === "BR" || (code.lastChild.nodeType === Node.TEXT_NODE && /^\n*$/.test((code.lastChild as Text).data)))) {
           code.lastChild.remove();
         }
         if (code.lastChild?.nodeType === Node.TEXT_NODE) {
-          code.lastChild.data = code.lastChild.data.replace(/\n$/, "");
+          (code.lastChild as Text).data = (code.lastChild as Text).data.replace(/\n$/, "");
         }
         if (!code.hasChildNodes()) code.append(document.createElement("br"));
         const p = emptyParagraph();
@@ -1793,7 +1874,7 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
       history.record();
       const code = codeBlock(fence[1]);
       block.replaceWith(code);
-      setCaret(code.firstChild, 0);
+      setCaret(code.firstChild as HTMLElement, 0);
       changed();
       return true;
     }
@@ -1835,7 +1916,7 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
     // At the start of a task item, the checkbox goes first and the item stays.
     const item = block.closest("li");
     const box = item?.firstElementChild;
-    if (isTaskBox(box) && root.contains(item) && textBefore(item, range) === "") {
+    if (item && box && isTaskBox(box) && root.contains(item) && textBefore(item, range) === "") {
       history.record();
       keepSelection(() => box.remove());
       changed();
@@ -1882,7 +1963,7 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
       changed();
       return true;
     }
-    if (block.tagName === "LI" && block.parentElement.parentElement?.tagName === "LI") {
+    if (block.tagName === "LI" && parentOf(block).parentElement?.tagName === "LI") {
       history.record();
       outdentItem(block);
       changed();
@@ -1912,23 +1993,24 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
     return false;
   }
 
-  function handleTab(event) {
+  function handleTab(event: KeyboardEvent) {
     const range = selectionRange();
     const block = currentBlock(range);
-    if (!block) return false;
-    const cell = block.closest("th, td");
+    if (!range || !block) return false;
+    const cell = block.closest<HTMLTableCellElement>("th, td");
     if (cell) {
-      const cells = [...cell.closest("table").querySelectorAll("th, td")];
+      const cells = [...tableOf(cell).querySelectorAll("th, td")];
       const next = cells[cells.indexOf(cell) + (event.shiftKey ? -1 : 1)];
       // Tab in the last cell adds a row.
       if (!next && !event.shiftKey) {
         history.record();
-        setCaret(insertRow(cell, true).cells[0], 0);
+        // A new row has at least one cell.
+        setCaret(insertRow(cell, true).cells[0] as HTMLTableCellElement, 0);
         changed();
       } else if (next) {
         const selected = document.createRange();
         selected.selectNodeContents(next);
-        const selection = window.getSelection();
+        const selection = currentSelection();
         selection.removeAllRanges();
         selection.addRange(selected);
       }
@@ -1942,7 +2024,7 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
       changed();
       return true;
     }
-    const item = element(range.startContainer).closest("li");
+    const item = element(range.startContainer)?.closest("li");
     if (!item || !root.contains(item)) return false;
     history.record();
     if (event.shiftKey ? outdentItem(item) : indentItem(item)) {
@@ -1951,7 +2033,7 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
     return true;
   }
 
-  function handleShortcut(event) {
+  function handleShortcut(event: KeyboardEvent) {
     const key = event.key.toLowerCase();
     if (event.altKey && !event.shiftKey && /^[0-6]$/.test(event.code.replace("Digit", ""))) {
       const level = Number(event.code.replace("Digit", ""));
@@ -2065,14 +2147,14 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
 
   root.addEventListener("focusout", () => closeSlash());
 
-  function insertSanitized(dataTransfer, range) {
+  function insertSanitized(dataTransfer: DataTransfer, range: Range) {
     const html = dataTransfer.getData("text/html");
     const plain = dataTransfer.getData("text/plain");
     const inCode = element(range.startContainer)?.closest("pre");
     history.record();
     range.deleteContents();
 
-    let nodes;
+    let nodes: Node[];
     // Markdown image source counts as images even when copied from a rendered page, with HTML.
     const images = inCode ? null : markdownImages(plain.trim());
     if (images) {
@@ -2082,10 +2164,10 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
       const blocks = toBlocks(sanitize(parsed.body, document.createElement("div")));
       const only = blocks.childNodes.length === 1 ? blocks.firstChild : null;
       // A single pasted paragraph merges into the current one.
-      nodes = only?.tagName === "P" ? [...only.childNodes] : [...blocks.childNodes];
+      nodes = only?.nodeName === "P" ? [...only.childNodes] : [...blocks.childNodes];
     } else {
       const text = plain.replace(/\r\n?/g, "\n");
-      const withBreaks = (line) =>
+      const withBreaks = (line: string) =>
         line.split("\n").flatMap((part, index) => (index === 0 ? [document.createTextNode(part)] : [document.createElement("br"), document.createTextNode(part)]));
       const paragraphs = text.split(/\n{2,}/).filter((part) => part.trim() !== "");
       if (inCode) {
@@ -2102,16 +2184,17 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
     }
     if (nodes.length === 0) return;
 
-    const isBlockNode = (node) => node.nodeType === Node.ELEMENT_NODE && BLOCK_NAMES.test(node.tagName);
+    const isBlockNode = (node: Node): node is Element => isElement(node) && BLOCK_NAMES.test(node.tagName);
     const block = currentBlock(range);
-    const last = nodes[nodes.length - 1];
+    // `nodes` is not empty.
+    const last = nodes[nodes.length - 1] as Node;
     if (nodes.some(isBlockNode) && block && !block.closest("li, pre, th, td")) {
       // Split the current block at the caret and put the pasted blocks in between.
       const tail = document.createRange();
       tail.setStart(range.startContainer, range.startOffset);
       tail.setEnd(block, block.childNodes.length);
       const rest = tail.extractContents();
-      const after = block.cloneNode(false);
+      const after = block.cloneNode(false) as HTMLElement;
       after.append(rest);
       block.after(...nodes, after);
       if (block.textContent.trim() === "" && !block.querySelector("img")) block.remove();
@@ -2119,10 +2202,10 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
         after.remove();
       }
       const walker = document.createTreeWalker(last, NodeFilter.SHOW_TEXT);
-      let end = null;
-      while (walker.nextNode()) end = walker.currentNode;
+      let end: Text | null = null;
+      while (walker.nextNode()) end = walker.currentNode as Text;
       if (end) setCaret(end, end.data.length);
-      else setCaret(last.parentNode, [...last.parentNode.childNodes].indexOf(last) + 1);
+      else if (last.parentNode) setCaret(last.parentNode, [...last.parentNode.childNodes].indexOf(last as ChildNode) + 1);
     } else {
       const fragment = document.createDocumentFragment();
       for (const node of nodes) {
@@ -2130,8 +2213,8 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
       }
       range.insertNode(fragment);
       if (last.isConnected) {
-        if (last.nodeType === Node.TEXT_NODE) setCaret(last, last.data.length);
-        else setCaret(last.parentNode, [...last.parentNode.childNodes].indexOf(last) + 1);
+        if (last.nodeType === Node.TEXT_NODE) setCaret(last, (last as Text).data.length);
+        else if (last.parentNode) setCaret(last.parentNode, [...last.parentNode.childNodes].indexOf(last as ChildNode) + 1);
       }
     }
     changed();
@@ -2179,7 +2262,8 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
   });
 
   root.addEventListener("click", (event) => {
-    const box = event.target;
+    // Read as a checkbox only once isTaskBox() has checked it is one.
+    const box = event.target as HTMLInputElement;
     if (!isTaskBox(box) || !root.contains(box)) return;
     if (!enabled()) {
       event.preventDefault();
@@ -2197,8 +2281,8 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
   root.addEventListener("contextmenu", (event) => {
     if (!enabled()) return;
     // From the keyboard (Shift+F10 or the menu key) the target is the editor itself: use the caret.
-    const from = event.target === root ? element(selectionRange()?.startContainer) : event.target;
-    const cell = from?.closest?.("th, td");
+    const from = event.target === root ? element(selectionRange()?.startContainer) : (event.target as Element | null);
+    const cell = from?.closest?.<HTMLTableCellElement>("th, td");
     if (!cell || !root.contains(cell)) return;
     event.preventDefault();
     const keyboard = event.target === root || (event.clientX === 0 && event.clientY === 0);
@@ -2208,7 +2292,7 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
 
   root.addEventListener("click", (event) => {
     if (!enabled() || !isMod(event)) return;
-    const link = event.target.closest("a[href]");
+    const link = closest<HTMLAnchorElement>(event.target, "a[href]");
     if (link && root.contains(link)) {
       event.preventDefault();
       onOpenLink(link);
@@ -2229,3 +2313,5 @@ export function createEditor(root, { onChange, onSave, onOpenLink, onState = () 
 
   return { load, disable, run, state, insertImages };
 }
+
+export type Editor = ReturnType<typeof createEditor>;

@@ -1,19 +1,29 @@
 // Bearer tokens for MCP agents, managed from the settings dialog.
 
-import { openDialog } from "./dialogs.js";
+import { openDialog } from "./dialogs";
+import { byId } from "./dom";
 
-const list = document.getElementById("token-list");
-const empty = document.getElementById("token-empty");
-const fresh = document.getElementById("token-new");
-const freshValue = document.getElementById("token-value");
-const copyButton = document.getElementById("token-copy");
-const nameInput = document.getElementById("token-name");
-const createButton = document.getElementById("token-create");
-const error = document.getElementById("token-error");
+/** A token as `/api/tokens` lists it. The plaintext is only in the response that creates it. */
+interface TokenMeta {
+  id: string;
+  name: string;
+  created_at: number;
+  last_used_at: number | null;
+  revoked_at: number | null;
+}
 
-document.getElementById("mcp-url").textContent = `${location.origin}/mcp`;
+const list = byId("token-list");
+const empty = byId("token-empty");
+const fresh = byId("token-new");
+const freshValue = byId("token-value", HTMLInputElement);
+const copyButton = byId("token-copy", HTMLButtonElement);
+const nameInput = byId("token-name", HTMLInputElement);
+const createButton = byId("token-create", HTMLButtonElement);
+const error = byId("token-error");
 
-async function request(url, { method = "GET", body } = {}) {
+byId("mcp-url").textContent = `${location.origin}/mcp`;
+
+async function request<T = unknown>(url: string, { method = "GET", body }: { method?: string; body?: unknown } = {}): Promise<T> {
   const response = await fetch(url, {
     method,
     headers: body === undefined ? { Accept: "application/json" } : { Accept: "application/json", "Content-Type": "application/json" },
@@ -27,16 +37,16 @@ async function request(url, { method = "GET", body } = {}) {
   return data;
 }
 
-function formatDate(timestamp) {
+function formatDate(timestamp: number) {
   return new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" }).format(timestamp);
 }
 
-function showError(message) {
+function showError(message: string) {
   error.textContent = message;
   error.hidden = !message;
 }
 
-function row(token) {
+function row(token: TokenMeta) {
   const item = document.createElement("li");
   item.className = "token";
   const text = document.createElement("div");
@@ -59,7 +69,7 @@ function row(token) {
   return item;
 }
 
-async function confirmRevoke(token) {
+async function confirmRevoke(token: TokenMeta) {
   const revoked = await openDialog({
     heading: "Revoke token?",
     text: `Agents using “${token.name}” will lose access right away. This cannot be undone.`,
@@ -69,7 +79,7 @@ async function confirmRevoke(token) {
       try {
         await request(`/api/tokens/${encodeURIComponent(token.id)}`, { method: "DELETE" });
       } catch (problem) {
-        return problem.message;
+        return (problem as Error).message;
       }
     },
   });
@@ -82,12 +92,12 @@ async function confirmRevoke(token) {
 export async function loadTokens() {
   showError("");
   try {
-    const { items } = await request("/api/tokens");
+    const { items } = await request<{ items: TokenMeta[] }>("/api/tokens");
     const active = items.filter((token) => token.revoked_at === null);
     list.replaceChildren(...active.map(row));
     empty.hidden = active.length > 0;
   } catch (problem) {
-    showError(problem.message);
+    showError((problem as Error).message);
   }
 }
 
@@ -108,7 +118,7 @@ async function createToken() {
   createButton.disabled = true;
   showError("");
   try {
-    const created = await request("/api/tokens", { method: "POST", body: { name } });
+    const created = await request<{ token: string }>("/api/tokens", { method: "POST", body: { name } });
     nameInput.value = "";
     await loadTokens();
     freshValue.value = created.token;
@@ -117,7 +127,7 @@ async function createToken() {
     freshValue.focus();
     freshValue.select();
   } catch (problem) {
-    showError(problem.message);
+    showError((problem as Error).message);
   } finally {
     createButton.disabled = false;
   }

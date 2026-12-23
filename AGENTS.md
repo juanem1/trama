@@ -19,8 +19,8 @@ Trama is a small, private markdown and file workspace with an MCP server. It run
 
 - Use as few packages as possible. Prefer Web Platform APIs (Fetch, WebCrypto, Streams, URL) and small in-house code.
 - Allowed today:
-  - Runtime: `@modelcontextprotocol/sdk`, `zod`, `marked` (browser only, vendored into `public/vendor/` with `bun run vendor`).
-  - Dev: `wrangler`, `typescript`.
+  - Runtime: `@modelcontextprotocol/sdk`, `zod`, `marked` (browser only, bundled into `public/app.js` by `bun run build:web`).
+  - Dev: `wrangler`. Bun builds and type-checks the TypeScript (`bun build --check`, `bun check`): do not add `typescript`.
   - Desktop app (`desktop/`): Rust crates `tauri`, `tauri-plugin-dialog`, `serde`, `serde_json`, `sha2`, `ureq` (with `native-tls`, the macOS TLS stack), `notify`, `keyring`, `percent-encoding`, `libc`; dev `@tauri-apps/cli`.
 - Any new dependency must be justified and added to this list.
 - Use **Bun** for package management and scripts (`bun install`, `bun add`, `bun test`, `bunx`). Never use npm, yarn, or pnpm.
@@ -29,6 +29,7 @@ Trama is a small, private markdown and file workspace with an MCP server. It run
 
 - Production code runs on **Cloudflare Workers (`workerd`)**, not on Bun. Do not use `Bun.*` APIs or Node-only modules in `src/`.
 - Generate binding types with `wrangler types`. Do not add `@cloudflare/workers-types`.
+- The UI source in `web/` runs in the browser and in the desktop app's web view. Bun bundles it into `public/app.js`, which is generated and ignored by git.
 
 ## Security invariants (non-negotiable)
 
@@ -46,11 +47,12 @@ See [docs/security.md](docs/security.md) for details.
 
 ```
 src/          Worker source (router, auth, api, mcp, storage)
+web/          UI source (TypeScript), bundled into public/app.js
 public/       Static assets (UI)
 migrations/   D1 SQL migrations
 scripts/      Tooling run with Bun (deploy)
 docs/         Documentation
-desktop/      macOS app (Tauri): embeds public/ unchanged
+desktop/      macOS app (Tauri): embeds public/ with the built UI
 ```
 
 ## Commands
@@ -58,15 +60,15 @@ desktop/      macOS app (Tauri): embeds public/ unchanged
 | Command | Purpose |
 |---|---|
 | `bun install` | Install dependencies. |
-| `bun run dev` | Run the Worker locally with `wrangler dev`. `/api/*` returns `401` locally because there is no Access JWT, unless `WEB_DEV_ACCESS_EMAIL` is set in `.env` (see [security.md](docs/security.md#local-development-bypass)). |
-| `bun run typecheck` | Type-check with `tsc --noEmit`. |
-| `bun run vendor` | Copy `marked` into `public/vendor/` after installing or upgrading it. |
+| `bun run dev` | Build the UI and run the Worker locally with `wrangler dev`, rebuilding the UI when `web/` changes. `/api/*` returns `401` locally because there is no Access JWT, unless `WEB_DEV_ACCESS_EMAIL` is set in `.env` (see [security.md](docs/security.md#local-development-bypass)). |
+| `bun run typecheck` | Type-check the Worker and the UI with `bun check`. |
+| `bun run build:web` | Type-check `web/` and bundle it into `public/app.js`. `dev`, `deploy`, and the desktop app run it. |
 | `bun run types` | Regenerate `worker-configuration.d.ts` after changing `wrangler.jsonc`. |
 | `bun run db:migrate:local` | Apply D1 migrations to the local database. |
 | `bun run db:migrate:remote` | Apply D1 migrations to the remote database, using `wrangler.local.jsonc` (see [deployment.md](docs/deployment.md)). |
-| `bun run deploy` | Deploy the Worker, using `wrangler.local.jsonc` and the `WEB_SETTINGS_*` variables of `.env` (see [deployment.md](docs/deployment.md#settings-sections)). |
+| `bun run deploy` | Build the UI and deploy the Worker, using `wrangler.local.jsonc` and the `WEB_SETTINGS_*` variables of `.env` (see [deployment.md](docs/deployment.md#settings-sections)). |
 | `cd desktop && bun run dev` | Run the macOS app in development, with the `DESKTOP_*` variables of the root `.env`. Needs Rust (`rustup`). |
 | `cd desktop && bun run build` | Build `Trama.app` and a `.dmg` (unsigned) in `desktop/src-tauri/target/release/bundle/`. |
 | `cd desktop && bun run test` | Run the desktop app's Rust tests. The sync tests against a server are `#[ignore]`d; see `desktop/src-tauri/tests/sync_integration.rs`. |
 
-If the UI in `public/` changes the endpoints it calls, update the desktop app's local API (`desktop/src-tauri/src/local_api/`) in the same change.
+If the UI in `web/` changes the endpoints it calls, update the desktop app's local API (`desktop/src-tauri/src/local_api/`) in the same change.

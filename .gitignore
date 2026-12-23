@@ -6,4 +6,5 @@ node_modules/
 .env.*
 !.env.example
 wrangler.local.jsonc
+public/app.js
 .DS_Store

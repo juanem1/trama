@@ -4,6 +4,8 @@
   "version": "0.2.0",
   "identifier": "app.trama.desktop",
   "build": {
+    "beforeDevCommand": "bun --cwd=.. run dev:web",
+    "beforeBuildCommand": "bun --cwd=.. run build:web",
     "frontendDist": "../../public"
   },
   "app": {

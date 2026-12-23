@@ -2,70 +2,75 @@
 // builds the DOM, so HTML is never parsed or injected: raw HTML in the source
 // is shown as text, and link and image URLs are filtered. See docs/security.md.
 
-import { Lexer } from "./vendor/marked.esm.js";
+import { Lexer, type MarkedToken, type Token, type Tokens } from "marked";
 
 const OPTIONS = { gfm: true };
 
 /** Strips everything a browser ignores in a URL, so "java\tscript:" is seen as "javascript:". */
-function normalizeUrl(url) {
+function normalizeUrl(url: string) {
   return url.replace(/[\u0000-\u0020\u007f]/g, "");
 }
 
-export function safeHref(url) {
+export function safeHref(url: string): string | null {
   const normalized = normalizeUrl(url);
   const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(normalized);
-  if (scheme && !["http", "https", "mailto"].includes(scheme[1].toLowerCase())) {
+  if (scheme && !["http", "https", "mailto"].includes((scheme[1] ?? "").toLowerCase())) {
     return null;
   }
   return url.trim();
 }
 
 /** The URL of an uploaded file, with each path segment encoded. */
-export function fileUrl(path) {
+export function fileUrl(path: string) {
   return "/files/" + path.split("/").map(encodeURIComponent).join("/");
 }
 
 /** Only files served by Trama itself: `/files/<path>`, returned in canonical encoded form. */
-export function safeImageSrc(url) {
+export function safeImageSrc(url: string): string | null {
   const trimmed = url.trim();
   if (!trimmed.startsWith("/files/") || /[?#\\\u0000-\u001f\u007f]/.test(trimmed)) {
     return null;
   }
-  let segments;
+  let segments: string[];
   try {
     segments = trimmed.slice("/files/".length).split("/").map(decodeURIComponent);
   } catch {
     return null;
   }
-  const invalid = (segment) => segment === "" || segment === "." || segment === ".." || /[/\u0000-\u001f\u007f]/.test(segment);
+  const invalid = (segment: string) => segment === "" || segment === "." || segment === ".." || /[/\u0000-\u001f\u007f]/.test(segment);
   return segments.some(invalid) ? null : fileUrl(segments.join("/"));
 }
 
-const entities = new Map();
+const entities = new Map<string, string>();
 
 /**
  * marked leaves named character references (`&amp;`, `&copy;`) for an HTML
  * renderer to decode. Each one is decoded on its own, in an inert document,
  * so nothing but the reference itself is ever parsed as HTML.
  */
-function decodeEntities(text) {
+function decodeEntities(text: string) {
   return text.replace(/&[a-zA-Z][a-zA-Z0-9]{1,31};/g, (reference) => {
-    if (!entities.has(reference)) {
-      entities.set(reference, new DOMParser().parseFromString(reference, "text/html").body.textContent);
+    let decoded = entities.get(reference);
+    if (decoded === undefined) {
+      decoded = new DOMParser().parseFromString(reference, "text/html").body.textContent ?? "";
+      entities.set(reference, decoded);
     }
-    return entities.get(reference);
+    return decoded;
   });
 }
 
-function el(tag, children = []) {
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, children?: (Node | string)[]): HTMLElementTagNameMap[K];
+function el(tag: string, children?: (Node | string)[]): HTMLElement;
+function el(tag: string, children: (Node | string)[] = []) {
   const node = document.createElement(tag);
   node.append(...children);
   return node;
 }
 
-function plainText(tokens) {
+function plainText(tokens: Token[]): string {
   return tokens
-    .map((token) => {
+    .map((input) => {
+      const token = input as Tokens.Generic;
       if (token.tokens) return plainText(token.tokens);
       if (token.type === "text" || token.type === "escape") return decodeEntities(token.text);
       return token.type === "br" ? " " : token.text ?? "";
@@ -75,7 +80,7 @@ function plainText(tokens) {
 
 // ---------------------------------------------------------------- inline
 
-function renderInline(tokens) {
+function renderInline(tokens: Token[] | undefined) {
   const fragment = document.createDocumentFragment();
   for (const token of tokens ?? []) {
     fragment.append(inlineNode(token));
@@ -83,7 +88,8 @@ function renderInline(tokens) {
   return fragment;
 }
 
-function inlineNode(token) {
+function inlineNode(input: Token): Node | string {
+  const token = input as MarkedToken;
   switch (token.type) {
     case "text":
       return token.tokens ? renderInline(token.tokens) : decodeEntities(token.text);
@@ -106,13 +112,15 @@ function inlineNode(token) {
     // A task item's checkbox; list() puts it at the start of the item.
     case "checkbox":
       return "";
-    default:
+    default: {
       // Raw HTML and anything else is shown as its source text.
-      return token.raw ?? token.text ?? "";
+      const generic = input as Tokens.Generic;
+      return generic.raw ?? generic.text ?? "";
+    }
   }
 }
 
-function link(token) {
+function link(token: Tokens.Link) {
   const content = renderInline(token.tokens);
   const href = safeHref(decodeEntities(token.href));
   if (href === null) {
@@ -130,7 +138,7 @@ function link(token) {
   return anchor;
 }
 
-function image(token) {
+function image(token: Tokens.Image) {
   const alt = plainText(token.tokens ?? []);
   const src = safeImageSrc(decodeEntities(token.href));
   if (src === null) {
@@ -148,7 +156,7 @@ function image(token) {
 
 // ---------------------------------------------------------------- blocks
 
-function renderBlocks(tokens) {
+function renderBlocks(tokens: Token[]) {
   const fragment = document.createDocumentFragment();
   for (const token of tokens) {
     const node = blockNode(token);
@@ -159,7 +167,8 @@ function renderBlocks(tokens) {
   return fragment;
 }
 
-function blockNode(token) {
+function blockNode(input: Token): Node | string | null {
+  const token = input as MarkedToken;
   switch (token.type) {
     case "heading":
       return el(`h${token.depth}`, [renderInline(token.tokens)]);
@@ -201,7 +210,7 @@ function blockNode(token) {
   }
 }
 
-function list(token) {
+function list(token: Tokens.List) {
   const node = el(token.ordered ? "ol" : "ul");
   if (token.ordered && token.start !== 1 && token.start !== "") {
     node.setAttribute("start", String(token.start));
@@ -216,7 +225,7 @@ function list(token) {
   return node;
 }
 
-export function checkbox(checked) {
+export function checkbox(checked: boolean | undefined) {
   const input = el("input");
   input.type = "checkbox";
   input.contentEditable = "false";
@@ -226,16 +235,16 @@ export function checkbox(checked) {
 
 const ALIGNMENTS = new Set(["left", "center", "right"]);
 
-function tableCell(tag, cell, align) {
+function tableCell(tag: "th" | "td", cell: Tokens.TableCell, align: string | null | undefined) {
   const node = el(tag, [renderInline(cell.tokens)]);
   // An attribute, not a style: the editor strips inline styles.
-  if (ALIGNMENTS.has(align)) {
+  if (align && ALIGNMENTS.has(align)) {
     node.dataset.align = align;
   }
   return node;
 }
 
-function table(token) {
+function table(token: Tokens.Table) {
   const head = el("tr", token.header.map((cell, i) => tableCell("th", cell, token.align[i])));
   const rows = token.rows.map((row) => el("tr", row.map((cell, i) => tableCell("td", cell, token.align[i]))));
   const node = el("table", [el("thead", [head])]);
@@ -246,6 +255,6 @@ function table(token) {
 }
 
 /** Renders markdown source into a DocumentFragment. */
-export function renderMarkdown(source) {
+export function renderMarkdown(source: string) {
   return renderBlocks(Lexer.lex(source, OPTIONS));
 }

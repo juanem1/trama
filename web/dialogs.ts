@@ -3,23 +3,39 @@
  * or a confirmation, and a pop-up menu of actions.
  */
 
-const dialog = document.getElementById("file-dialog");
-const form = dialog.querySelector("form");
-const title = document.getElementById("file-dialog-title");
-const message = document.getElementById("file-dialog-message");
-const input = document.getElementById("file-dialog-input");
-const error = document.getElementById("file-dialog-error");
-const confirmButton = document.getElementById("file-dialog-confirm");
-const cancelButton = document.getElementById("file-dialog-cancel");
+import { byId, find } from "./dom";
 
-let pending = null;
+const dialog = byId("file-dialog", HTMLDialogElement);
+const form = find(dialog, "form", HTMLFormElement);
+const title = byId("file-dialog-title");
+const message = byId("file-dialog-message");
+const input = byId("file-dialog-input", HTMLInputElement);
+const error = byId("file-dialog-error");
+const confirmButton = byId("file-dialog-confirm", HTMLButtonElement);
+const cancelButton = byId("file-dialog-cancel", HTMLButtonElement);
+
+/** Returns an error message to keep the dialog open, or nothing to close it. */
+type SubmitHandler = (value: string) => Promise<string | null | undefined | void> | string | null | undefined | void;
+
+export interface DialogOptions {
+  heading: string;
+  text?: string;
+  value?: string;
+  selection?: [number, number];
+  confirmLabel: string;
+  danger?: boolean;
+  cancel?: boolean;
+  onSubmit: SubmitHandler;
+}
+
+let pending: { onSubmit: SubmitHandler; resolve: (confirmed: boolean) => void } | null = null;
 
 /**
  * Opens the dialog. With `value`, it shows a text field. `onSubmit` receives
  * the field's value and resolves to an error message to keep the dialog open,
  * or to nothing to close it. Resolves true if the action was confirmed.
  */
-export function openDialog({ heading, text = "", value, selection, confirmLabel, danger = false, cancel = true, onSubmit }) {
+export function openDialog({ heading, text = "", value, selection, confirmLabel, danger = false, cancel = true, onSubmit }: DialogOptions): Promise<boolean> {
   if (dialog.open) {
     dialog.close();
   }
@@ -44,7 +60,7 @@ export function openDialog({ heading, text = "", value, selection, confirmLabel,
   } else {
     confirmButton.focus();
   }
-  return new Promise((resolve) => {
+  return new Promise<boolean>((resolve) => {
     pending = { onSubmit, resolve };
   });
 }
@@ -94,7 +110,13 @@ export function isDialogOpen() {
 
 // ------------------------------------------------------------------ menu
 
-let menu = null;
+export interface MenuItem {
+  label: string;
+  run: () => void;
+  danger?: boolean;
+}
+
+let menu: { node: HTMLElement; anchor: HTMLElement } | null = null;
 
 export function closeMenu(restoreFocus = false) {
   if (!menu) {
@@ -110,7 +132,7 @@ export function closeMenu(restoreFocus = false) {
 }
 
 /** Opens a menu under `anchor`, or closes it if it is already open. Each item is `{ label, run, danger? }`. */
-export function toggleMenu(anchor, label, items) {
+export function toggleMenu(anchor: HTMLElement, label: string, items: MenuItem[]) {
   if (menu?.anchor === anchor) {
     closeMenu(true);
     return;
@@ -148,8 +170,8 @@ export function toggleMenu(anchor, label, items) {
   menu = { node, anchor };
 
   node.addEventListener("keydown", (event) => {
-    const index = buttons.indexOf(document.activeElement);
-    let next = null;
+    const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    let next: HTMLButtonElement | undefined;
     if (event.key === "ArrowDown") next = buttons[(index + 1) % buttons.length];
     else if (event.key === "ArrowUp") next = buttons[(index - 1 + buttons.length) % buttons.length];
     else if (event.key === "Home") next = buttons[0];
@@ -163,15 +185,16 @@ export function toggleMenu(anchor, label, items) {
       return;
     }
     event.preventDefault();
-    next.focus();
+    next?.focus();
   });
   node.addEventListener("focusout", (event) => {
     // Focus moving to the anchor is a click on it, which toggles the menu itself.
-    if (menu?.node === node && !node.contains(event.relatedTarget) && event.relatedTarget !== anchor) {
+    const to = event.relatedTarget instanceof Node ? event.relatedTarget : null;
+    if (menu?.node === node && !node.contains(to) && to !== anchor) {
       closeMenu();
     }
   });
-  buttons[0].focus();
+  buttons[0]?.focus();
 }
 
 window.addEventListener("resize", () => closeMenu());

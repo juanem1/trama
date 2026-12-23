@@ -1,7 +1,16 @@
 // The menu that opens when typing "/" in the editor, listing the blocks it can
 // insert. Focus stays in the editor: it moves the active item and chooses it.
 
-export const SLASH_COMMANDS = [
+import { closest } from "./dom";
+
+export interface SlashCommand {
+  id: string;
+  label: string;
+  hint?: string;
+  aliases: string[];
+}
+
+export const SLASH_COMMANDS: SlashCommand[] = [
   { id: "p", label: "Text", aliases: ["paragraph", "plain"] },
   { id: "h1", label: "Heading 1", hint: "#", aliases: ["h1", "title"] },
   { id: "h2", label: "Heading 2", hint: "##", aliases: ["h2"] },
@@ -20,7 +29,7 @@ export const SLASH_COMMANDS = [
 ];
 
 /** Commands whose label or an alias matches the text typed after "/". */
-export function matchCommands(query) {
+export function matchCommands(query: string): SlashCommand[] {
   const q = query.trim().toLowerCase();
   if (q === "") return SLASH_COMMANDS;
   return SLASH_COMMANDS.filter(
@@ -31,12 +40,12 @@ export function matchCommands(query) {
   );
 }
 
-export function createSlashMenu(root, onChoose) {
-  let node = null;
-  let commands = [];
+export function createSlashMenu(root: HTMLElement, onChoose: (id: string) => void) {
+  let node: HTMLElement | null = null;
+  let commands: SlashCommand[] = [];
   let index = 0;
 
-  function render() {
+  function render(node: HTMLElement) {
     node.replaceChildren();
     if (commands.length === 0) {
       const empty = document.createElement("div");
@@ -64,19 +73,19 @@ export function createSlashMenu(root, onChoose) {
       }
       node.append(item);
     });
-    root.setAttribute("aria-activedescendant", `slash-command-${commands[index].id}`);
+    root.setAttribute("aria-activedescendant", `slash-command-${commands[index]?.id}`);
   }
 
-  function highlight(next) {
+  function highlight(next: number) {
     index = next;
-    for (const [i, item] of [...node.querySelectorAll(".slash-menu-item")].entries()) {
+    for (const [i, item] of [...(node?.querySelectorAll(".slash-menu-item") ?? [])].entries()) {
       item.setAttribute("aria-selected", String(i === index));
       if (i === index) item.scrollIntoView({ block: "nearest" });
     }
-    root.setAttribute("aria-activedescendant", `slash-command-${commands[index].id}`);
+    root.setAttribute("aria-activedescendant", `slash-command-${commands[index]?.id}`);
   }
 
-  function place(rect) {
+  function place(node: HTMLElement, rect: DOMRect) {
     const width = node.offsetWidth;
     const height = node.offsetHeight;
     const left = Math.max(8, Math.min(rect.left, document.documentElement.clientWidth - width - 8));
@@ -87,7 +96,7 @@ export function createSlashMenu(root, onChoose) {
   }
 
   /** Opens the menu, or updates it, for `query` under `rect`, the "/" that opened it. */
-  function show(query, rect) {
+  function show(query: string, rect: DOMRect) {
     const previous = commands[index]?.id;
     commands = matchCommands(query);
     const kept = commands.findIndex((command) => command.id === previous);
@@ -101,11 +110,11 @@ export function createSlashMenu(root, onChoose) {
       // Keep the editor's focus and caret when clicking an item.
       node.addEventListener("mousedown", (event) => event.preventDefault());
       node.addEventListener("click", (event) => {
-        const item = event.target.closest(".slash-menu-item");
-        if (item) onChoose(item.dataset.command);
+        const item = closest(event.target, ".slash-menu-item");
+        if (item?.dataset.command) onChoose(item.dataset.command);
       });
       node.addEventListener("mousemove", (event) => {
-        const item = event.target.closest(".slash-menu-item");
+        const item = closest(event.target, ".slash-menu-item");
         const i = item ? commands.findIndex((command) => command.id === item.dataset.command) : -1;
         if (i !== -1 && i !== index) highlight(i);
       });
@@ -113,8 +122,8 @@ export function createSlashMenu(root, onChoose) {
       root.setAttribute("aria-controls", node.id);
       root.setAttribute("aria-expanded", "true");
     }
-    render();
-    place(rect);
+    render(node);
+    place(node, rect);
     node.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
   }
 
@@ -128,7 +137,7 @@ export function createSlashMenu(root, onChoose) {
     root.removeAttribute("aria-expanded");
   }
 
-  function move(delta) {
+  function move(delta: number) {
     if (commands.length > 0) highlight((index + delta + commands.length) % commands.length);
   }
 

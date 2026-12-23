@@ -20,7 +20,7 @@ A tiny, self-hosted, open-source workspace for markdown notes and files, with ac
 | Layer | Choice |
 |---|---|
 | Compute | Cloudflare Workers (TypeScript) |
-| UI | Vanilla HTML/CSS/JS on Workers Static Assets |
+| UI | Vanilla HTML/CSS and TypeScript, bundled by Bun, on Workers Static Assets |
 | Documents and metadata | Cloudflare D1 (SQLite + FTS5) |
 | Files | Cloudflare R2 (private bucket) |
 | Auth | Cloudflare Access (humans), bearer tokens (MCP) |
