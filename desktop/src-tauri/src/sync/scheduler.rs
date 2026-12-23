@@ -18,10 +18,13 @@ use crate::workspace::Workspace;
 
 const DEBOUNCE: Duration = Duration::from_millis(1500);
 const FOCUS_MIN_INTERVAL: Duration = Duration::from_secs(10);
+/// Each progress update redraws the menu and the top bar: limit how often.
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 
 #[derive(Debug, Clone)]
 pub enum Status {
-    Syncing,
+    /// With the transfers done and their total, once they are known.
+    Syncing(Option<(usize, usize)>),
     Synced { at: SystemTime, report: Report },
     Offline,
     SignInRequired,
@@ -159,11 +162,18 @@ fn run_cycle(settings: &Settings, host: &dyn Host) -> Option<Report> {
         host.set_status(Status::SignedOut);
         return None;
     }
-    host.set_status(Status::Syncing);
+    host.set_status(Status::Syncing(None));
     let remote = Remote::new(&settings.origin, host.token());
     let workspace = Workspace::new(&settings.folder);
     let engine = Engine { ws: &workspace, remote: &remote, lock: &settings.lock, state_file: &settings.state_file };
-    match engine.run() {
+    let mut shown: Option<Instant> = None;
+    let progress = |done, total| {
+        if done == total || shown.is_none_or(|t| t.elapsed() >= PROGRESS_INTERVAL) {
+            host.set_status(Status::Syncing(Some((done, total))));
+            shown = Some(Instant::now());
+        }
+    };
+    match engine.run(progress) {
         Ok(report) => {
             for line in report.skipped.iter().chain(&report.errors) {
                 eprintln!("trama sync: {line}");

@@ -1541,14 +1541,17 @@ function watchSyncStatus() {
     syncing = value;
     syncNow.disabled = value;
     syncNow.setAttribute("aria-busy", String(value));
+    // The progress changes several times per second: too much for a screen reader.
+    syncStatus.setAttribute("aria-live", value ? "off" : "polite");
   };
   const setManual = (manual) => {
     syncNow.hidden = !manual;
   };
   window.addEventListener("trama:sync-status", (event) => {
     pushed = true;
-    show(String(event.detail?.text ?? ""));
+    // Before the text, so the result of the sync is announced.
     setSyncing(event.detail?.syncing === true);
+    show(String(event.detail?.text ?? ""));
   });
   window.addEventListener("trama:sync-settings", (event) => setManual(event.detail?.manual === true));
   syncNow.addEventListener("click", () => {

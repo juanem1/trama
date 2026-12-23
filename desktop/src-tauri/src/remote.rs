@@ -31,6 +31,9 @@ impl std::fmt::Display for RemoteError {
     }
 }
 
+/// How many requests a sync makes at the same time.
+pub const MAX_CONNECTIONS: usize = 6;
+
 pub type Result<T> = std::result::Result<T, RemoteError>;
 
 #[derive(Debug, Clone)]
@@ -66,6 +69,8 @@ impl Remote {
             .redirects(0)
             .timeout_connect(Duration::from_secs(10))
             .timeout(Duration::from_secs(120))
+            // The default keeps only one, so most parallel requests would repeat the TLS handshake.
+            .max_idle_connections_per_host(MAX_CONNECTIONS)
             .user_agent(concat!("trama-desktop/", env!("CARGO_PKG_VERSION")));
         // The macOS TLS stack, so certificates are trusted exactly as in Safari and the login window.
         match native_tls::TlsConnector::new() {

@@ -114,6 +114,7 @@ flowchart LR
 - The app answers `/config.js` with the `DESKTOP_SETTINGS_*` variables it was built with: its Settings show Sync instead of MCP.
 - Sync runs on start, a moment after files change, on a timer (30 seconds by default), when the window gains focus, and on **Sync Now**. **Settings → Sync** changes the timer, turns off syncing on changes, or switches to manual: only Sync Now, from the menu or from a button next to the sync status in the top bar. The choice is saved in the app's `config.json` through `/_desktop/sync-settings`.
 - Sync compares the folder and the server with the state of the last sync. Changes on one side are copied to the other; changes on both keep the server's version and a dated conflict copy of the local one.
+- Local deletes go first, one by one; then up to 6 transfers run at the same time, because most of the time of each one is spent waiting for the server. The sync status shows how many are done, such as `Syncing 12/43…`. A file that fails does not stop the others. Losing the connection or the session does: no more transfers start, the ones in progress finish, and what was done is saved.
 
 ## Tentative repository layout
 

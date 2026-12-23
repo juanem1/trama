@@ -33,10 +33,14 @@ impl Side {
     }
 
     fn sync(&self) -> Report {
+        self.sync_with(|_, _| {})
+    }
+
+    fn sync_with(&self, progress: impl FnMut(usize, usize)) -> Report {
         let remote = Remote::new(&server(), None);
         let ws = trama_desktop_lib::workspace::Workspace::new(&self.root);
         let lock = Mutex::new(());
-        Engine { ws: &ws, remote: &remote, lock: &lock, state_file: &self.state }.run().expect("sync")
+        Engine { ws: &ws, remote: &remote, lock: &lock, state_file: &self.state }.run(progress).expect("sync")
     }
 
     fn write(&self, path: &str, content: &[u8]) {
@@ -124,4 +128,39 @@ fn two_folders_converge_through_the_server() {
     let report = c.sync();
     assert_eq!((report.conflicts, report.uploaded), (0, 0), "{report:?}");
     assert_eq!(report.downloaded, 1, "only the conflict copy is new");
+
+    // A batch larger than the parallel transfers, in shared folders, with conflicts in the middle.
+    c.write("batch/both.md", b"from c");
+    c.write("batch/both.png", b"\x89PNG\r\n\x1a\nfrom c");
+    for i in 0..30 {
+        a.write(&format!("batch/{}/{i}.md", i % 3), format!("# {i}\n").as_bytes());
+        a.write(&format!("batch/{}/{i}.png", i % 3), format!("\x7f{i}").as_bytes());
+    }
+    a.write("batch/both.md", b"from a");
+    a.write("batch/both.png", b"\x89PNG\r\n\x1a\nfrom a");
+    let mut steps = Vec::new();
+    let report = a.sync_with(|done, total| steps.push((done, total)));
+    assert_eq!((report.uploaded, report.errors.len()), (62, 0), "{report:?}");
+    assert_eq!(steps, (0..=62).map(|done| (done, 62)).collect::<Vec<_>>());
+    let report = c.sync();
+    assert_eq!((report.downloaded, report.conflicts, report.errors.len()), (60, 2, 0), "{report:?}");
+    assert_eq!(c.sync().uploaded, 2, "the copies are uploaded");
+    assert_eq!(a.sync().downloaded, 2);
+    for i in 0..30 {
+        for ext in ["md", "png"] {
+            let path = format!("batch/{}/{i}.{ext}", i % 3);
+            assert_eq!(c.read(&path), a.read(&path), "{path}");
+        }
+    }
+    assert_eq!(c.read("batch/both.md").as_deref(), Some("from a"));
+    let mut called = false;
+    assert!(!a.sync_with(|_, _| called = true).changed());
+    assert!(!called, "no progress without transfers");
+    assert!(!c.sync().changed());
+
+    // Deleting it all, on both sides.
+    fs::remove_dir_all(a.root.join("batch")).unwrap();
+    assert_eq!(a.sync().deleted, 64);
+    assert_eq!(c.sync().deleted, 64);
+    assert!(!c.root.join("batch").exists());
 }

@@ -53,7 +53,8 @@ fn clock(time: SystemTime) -> String {
 
 pub fn describe(status: &Status) -> String {
     match status {
-        Status::Syncing => "Syncing…".into(),
+        Status::Syncing(None) => "Syncing…".into(),
+        Status::Syncing(Some((done, total))) => format!("Syncing {done}/{total}…"),
         Status::Synced { at, report } if !report.errors.is_empty() => {
             format!("Synced at {} with {} errors", clock(*at), report.errors.len())
         }
@@ -179,7 +180,7 @@ impl Host for AppHost {
 
     fn set_status(&self, status: Status) {
         let Some(state) = self.0.upgrade() else { return };
-        state.show_status(describe(&status), matches!(status, Status::Syncing));
+        state.show_status(describe(&status), matches!(status, Status::Syncing(_)));
         match status {
             Status::SignInRequired => {
                 state.connected.store(false, Ordering::SeqCst);
@@ -203,5 +204,16 @@ impl Host for AppHost {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn describes_the_progress_of_a_sync() {
+        assert_eq!(describe(&Status::Syncing(None)), "Syncing…");
+        assert_eq!(describe(&Status::Syncing(Some((12, 43)))), "Syncing 12/43…");
     }
 }
