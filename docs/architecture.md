@@ -109,6 +109,7 @@ flowchart LR
 ```
 
 - The UI calls the same API paths; the app answers them from the folder. Documents are `.md` files, files are everything else, and a document's `updated_at` is its file's modification time.
+- `/api/search` has no index in the app: it reads every document and keeps those where each term appears, ignoring case, in the path, title, or content. Matches in the path or title rank first.
 - The app watches the folder and tells the UI about changes, whether made in the app or outside it, through a `trama:folder-changed` event. This is local and independent of syncing. The drawer follows these changes, and the open document or file reloads in place. A document deleted or moved outside the app stays on screen marked as deleted, like in a code editor, and saving writes it again. In the app, the last save wins: there are no edit conflicts with the folder.
 - Signing in opens the server's Access login in a window; the app keeps the Access token in the Keychain.
 - The app answers `/config.js` with the `DESKTOP_SETTINGS_*` variables it was built with: its Settings show Sync instead of MCP.

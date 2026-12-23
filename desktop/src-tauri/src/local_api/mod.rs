@@ -87,6 +87,7 @@ impl LocalApi<'_> {
             "/api/folders/move" => self.move_folder(req),
             "/api/files" => self.files_collection(req),
             "/api/files/move" if req.method == "POST" => self.move_file(req),
+            "/api/search" => self.search(req),
             _ if path.starts_with(documents::PREFIX) => self.document(req),
             _ if path.starts_with(files::API_PREFIX) => self.file(req),
             _ if path.starts_with(files::CONTENT_PREFIX) => self.file_content(req),
@@ -239,8 +240,30 @@ pub(crate) mod tests {
         assert_eq!(status, 204);
         let (status, _) = call(&api, "GET", "/api/documents/y.md", None, b"");
         assert_eq!(status, 404);
-        let (status, _) = call(&api, "GET", "/api/search", Some("q=x"), b"");
-        assert_eq!(status, 404);
+    }
+
+    #[test]
+    fn search() {
+        let ws = temp_ws("search");
+        let lock = Mutex::new(());
+        let api = LocalApi { ws: &ws, lock: &lock, actor: "me@example.com" };
+
+        call(&api, "POST", "/api/documents", None, br##"{"path":"notes/plan.md","content":"# Plan\n\nShip the Search box soon."}"##);
+        call(&api, "POST", "/api/documents", None, br##"{"path":"search.md","content":"# Ideas\n\nNothing here."}"##);
+        call(&api, "POST", "/api/documents", None, br##"{"path":"other.md","content":"# Other\n\nShip it."}"##);
+
+        let (status, found) = call(&api, "GET", "/api/search", Some("q=search"), b"");
+        assert_eq!(status, 200);
+        let paths: Vec<&str> = found["items"].as_array().unwrap().iter().map(|item| item["path"].as_str().unwrap()).collect();
+        assert_eq!(paths, ["search.md", "notes/plan.md"]);
+        assert_eq!(found["items"][1]["title"], "Plan");
+        assert_eq!(found["items"][1]["snippet"], "# Plan Ship the Search box soon.");
+
+        let (_, found) = call(&api, "GET", "/api/search", Some("q=SHIP+box"), b"");
+        assert_eq!(found["items"].as_array().unwrap().len(), 1);
+
+        let (status, _) = call(&api, "GET", "/api/search", Some("q=+"), b"");
+        assert_eq!(status, 400);
     }
 
     #[test]

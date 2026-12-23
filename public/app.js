@@ -1,6 +1,7 @@
 import { closeMenu, isDialogOpen, openDialog, toggleMenu } from "./dialogs.js";
 import { createEditor } from "./editor.js";
 import { fileUrl, renderMarkdown } from "./markdown.js";
+import { createSearch } from "./search.js";
 import { serializeMarkdown } from "./serialize.js";
 import { openSettings } from "./settings.js";
 import { createToolbar } from "./toolbar.js";
@@ -23,6 +24,7 @@ const newDoc = document.getElementById("new-doc");
 const uploadButton = document.getElementById("upload");
 const signOut = document.getElementById("sign-out");
 const settingsButton = document.getElementById("settings");
+const searchButton = document.getElementById("search");
 const fileInput = document.getElementById("file-input");
 const dropRoot = document.getElementById("drop-root");
 const drawerToggle = document.getElementById("drawer-toggle");
@@ -162,6 +164,7 @@ const UPLOAD = [["path", { d: "M12 15V6" }], ["path", { d: "M8.5 9.5L12 6l3.5 3.
 const FILE_ICON = [["path", { d: "M14 3.5H7.5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V8z" }], ["path", { d: "M14 3.5V8h4.5" }]];
 const IMAGE_ICON = [["rect", { x: 4, y: 5, width: 16, height: 14, rx: 2 }], ["circle", { cx: 9, cy: 10, r: 1.25 }], ["path", { d: "M20 15l-4.5-4.5L7 19" }]];
 const PDF_ICON = [...FILE_ICON, ["path", { d: "M9 13h6" }], ["path", { d: "M9 16.5h4" }]];
+const DOC_ICON = [...FILE_ICON, ["path", { d: "M9 12h6" }], ["path", { d: "M9 15h6" }], ["path", { d: "M9 18h3.5" }]];
 
 /**
  * SVG is never served as an image (it can hold script), so the server calls it a plain file.
@@ -323,9 +326,12 @@ function listSignature(items) {
 }
 
 let shownList = null;
+/** The documents and files the drawer shows, for search. */
+let listItems = [];
 
 function renderList(items) {
   shownList = listSignature(items);
+  listItems = items;
   closeMenu();
   docList.replaceChildren();
   if (items.length === 0) {
@@ -423,6 +429,10 @@ function updateTitle(meta) {
   document.title = `${meta.title} · Trama`;
   setDetails(meta.path, meta.updated_at);
   article.setAttribute("aria-label", meta.title);
+  const item = listItems.find((candidate) => candidate.kind === "doc" && candidate.path === meta.path);
+  if (item) {
+    item.title = meta.title;
+  }
   for (const link of docList.querySelectorAll(".doc-link")) {
     if (link.dataset.path === meta.path) {
       link.textContent = meta.title;
@@ -535,6 +545,32 @@ const editor = createEditor(article, {
 toolbar = createToolbar(document.getElementById("toolbar"), editor);
 
 settingsButton.addEventListener("click", openSettings);
+
+const search = createSearch({
+  items: () => listItems,
+  search: async (query) => (await api(`/api/search?${new URLSearchParams({ q: query, limit: "20" })}`)).items,
+  open: (path) => navigate(docHref(path)),
+  icon: (item) => icon(item.kind === "doc" ? DOC_ICON : fileIcon(item)),
+});
+searchButton.title = /Mac|iPhone|iPad/.test(navigator.userAgent) ? "Search (⌘⇧F)" : "Search (Ctrl+Shift+F)";
+searchButton.addEventListener("click", () => {
+  closeMenu();
+  search.open();
+});
+// In the capture phase, before the editor sees the keys.
+document.addEventListener(
+  "keydown",
+  (event) => {
+    if ((event.metaKey || event.ctrlKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === "f") {
+      event.preventDefault();
+      if (search.isOpen() || !isDialogOpen()) {
+        closeMenu();
+        search.open();
+      }
+    }
+  },
+  true,
+);
 
 signOut.addEventListener("click", async () => {
   if (await leaveCurrent()) {

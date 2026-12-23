@@ -8,6 +8,30 @@ use crate::paths::{derive_title, validate_doc_path, ApiError, MAX_CONTENT_BYTES}
 use crate::workspace::{created_ms, mtime_ms};
 
 pub const PREFIX: &str = "/api/documents/";
+const MAX_QUERY_LENGTH: usize = 256;
+const SNIPPET_WORDS: usize = 16;
+
+/// About `SNIPPET_WORDS` words of `content` around the first one holding a term.
+fn snippet(content: &str, terms: &[String]) -> String {
+    let words: Vec<&str> = content.split_whitespace().collect();
+    let hit = words
+        .iter()
+        .position(|word| {
+            let word = word.to_lowercase();
+            terms.iter().any(|term| word.contains(term.as_str()))
+        })
+        .unwrap_or(0);
+    let start = hit.saturating_sub(SNIPPET_WORDS / 4);
+    let end = (start + SNIPPET_WORDS).min(words.len());
+    let mut out = words[start..end].join(" ");
+    if start > 0 {
+        out.insert(0, '…');
+    }
+    if end < words.len() {
+        out.push('…');
+    }
+    out
+}
 
 fn validate_content(body: &serde_json::Map<String, Value>) -> Result<String, ApiError> {
     let content = body
@@ -138,6 +162,52 @@ impl LocalApi<'_> {
                 Ok(Resp::no_content())
             }
         }
+    }
+
+    /// The Worker's full-text search, without an index: every term must appear, as a
+    /// case-insensitive substring, in the path, title, or content. Name matches rank higher.
+    pub(super) fn search(&self, req: &Req) -> Result<Resp, ApiError> {
+        if req.method != "GET" {
+            return Ok(Resp::method_not_allowed(&["GET"]));
+        }
+        let query = req.query_param("q").unwrap_or_default();
+        if query.encode_utf16().count() > MAX_QUERY_LENGTH {
+            return Err(ApiError::bad_request(
+                "invalid_query",
+                format!("Query must be at most {MAX_QUERY_LENGTH} characters"),
+            ));
+        }
+        let terms: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+        if terms.is_empty() {
+            return Err(ApiError::bad_request("invalid_query", "Query is required"));
+        }
+        let limit = crate::paths::parse_limit(req.query_param("limit").as_deref())?;
+
+        let mut hits = Vec::new();
+        for (path, meta) in self.ws.walk().map_err(io_error)? {
+            if validate_doc_path(&path).is_err() || meta.len() as usize > MAX_CONTENT_BYTES {
+                continue;
+            }
+            let Some((content, _)) = self.read_document(&path) else { continue };
+            let title = derive_title(&path, &content);
+            let name = format!("{path}\n{title}").to_lowercase();
+            let body = content.to_lowercase();
+            let score = terms.iter().try_fold(0, |score, term| {
+                let count = name.matches(term.as_str()).count() * 10 + body.matches(term.as_str()).count();
+                (count > 0).then_some(score + count)
+            });
+            if let Some(score) = score {
+                let snippet = snippet(&content, &terms);
+                hits.push((score, path, title, snippet));
+            }
+        }
+        hits.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        let items: Vec<Value> = hits
+            .into_iter()
+            .take(limit)
+            .map(|(_, path, title, snippet)| json!({ "path": path, "title": title, "snippet": snippet }))
+            .collect();
+        Ok(Resp::json(&json!({ "items": items }), 200))
     }
 
     pub(super) fn move_document(&self, req: &Req) -> Result<Resp, ApiError> {

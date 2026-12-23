@@ -1368,6 +1368,118 @@ button {
   background: var(--danger);
 }
 
+/* Search: a field over the matching names, then the documents whose content matches. */
+.dialog.search {
+  width: min(100% - 32px, 560px);
+  margin: min(12vh, 96px) auto auto;
+  padding: 0;
+  overflow: hidden;
+}
+
+.search-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--rule);
+  color: var(--faint);
+}
+
+.search-input {
+  flex: 1;
+  min-width: 0;
+  height: 48px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: 15px var(--ui);
+}
+
+.search-input:focus {
+  outline: none;
+}
+
+.search-input::placeholder {
+  color: var(--faint);
+}
+
+.search-results {
+  max-height: min(400px, 60vh);
+  overflow-y: auto;
+  padding: 4px;
+}
+
+.search-results[hidden],
+.search-note[hidden] {
+  display: none;
+}
+
+.search-group + .search-group {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--rule);
+}
+
+.search-group-label {
+  padding: 6px 10px 4px;
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.search-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.search-option[aria-selected="true"] {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.search-option svg {
+  flex: none;
+}
+
+.search-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.search-title,
+.search-detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-title {
+  color: var(--ink-2);
+  font-size: 14px;
+}
+
+.search-option[aria-selected="true"] .search-title {
+  color: var(--ink);
+}
+
+.search-detail {
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.search-note {
+  margin: 0;
+  padding: 14px;
+  color: var(--faint);
+  font-size: 13px;
+  text-align: center;
+}
+
 /* Settings: a full-height list of sections beside the one shown. */
 .dialog.settings {
   width: min(100% - 32px, 640px);
