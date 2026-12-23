@@ -67,8 +67,8 @@ desktop/      macOS app (Tauri): embeds public/ with the built UI
 | `bun run db:migrate:local` | Apply D1 migrations to the local database. |
 | `bun run db:migrate:remote` | Apply D1 migrations to the remote database, using `wrangler.local.jsonc` (see [deployment.md](docs/deployment.md)). |
 | `bun run deploy` | Build the UI and deploy the Worker, using `wrangler.local.jsonc` and the `WEB_SETTINGS_*` variables of `.env` (see [deployment.md](docs/deployment.md#settings-sections)). |
-| `cd desktop && bun run dev` | Run the macOS app in development, with the `DESKTOP_*` variables of the root `.env`. Needs Rust (`rustup`). |
-| `cd desktop && bun run build` | Build `Trama.app` and a `.dmg` (unsigned) in `desktop/src-tauri/target/release/bundle/`. |
+| `cd desktop && bun run dev` | Run the macOS app in development, with the `DESKTOP_*` variables of the root `.env`. Needs Rust (`rustup`) and `bun install` in both the root and `desktop/`: the app bundles the UI with the root's dependencies. |
+| `cd desktop && bun run build` | Build `Trama.app` and a `.dmg` (unsigned) in `desktop/src-tauri/target/release/bundle/`. Same requirements as `bun run dev`. |
 | `cd desktop && bun run test` | Run the desktop app's Rust tests. The sync tests against a server are `#[ignore]`d; see `desktop/src-tauri/tests/sync_integration.rs`. |
 
 If the UI in `web/` changes the endpoints it calls, update the desktop app's local API (`desktop/src-tauri/src/local_api/`) in the same change.
